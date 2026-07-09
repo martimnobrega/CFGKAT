@@ -1,0 +1,420 @@
+from dataclasses import dataclass
+from typing import Any, Callable, List, Tuple, Set, Dict
+from conversionSymbolic.GKAT import GKATAutomaton, Accept as GKATAccept, To as GKATTo
+
+#program expressions
+class Exp: 
+    pass
+
+@dataclass(frozen=True)
+class Test(Exp): 
+    bexp: Any
+
+@dataclass(frozen=True)
+class Action(Exp): 
+    pact: Any
+
+@dataclass(frozen=True)
+class Seq(Exp): 
+    e1: Exp
+    e2: Exp
+
+@dataclass(frozen=True)
+class If(Exp): 
+    cond: Any
+    e1: Exp
+    e2: Exp
+
+@dataclass(frozen=True)
+class While(Exp): 
+    cond: Any
+    body: Exp
+
+@dataclass(frozen=True)
+class Try(Exp): 
+    body: Exp
+    handler: Exp
+
+@dataclass(frozen=True)
+class Goto(Exp): 
+    label: str
+
+@dataclass(frozen=True)
+class Label(Exp): 
+    name: str
+
+class Break(Exp): pass
+class Return(Exp): pass
+class Throw(Exp): pass
+
+#boolean algebra stuff
+class BExp: 
+    pass
+
+class ZeroNode(BExp): pass
+class OneNode(BExp): pass
+
+@dataclass(frozen=True)
+class PBoolNode(BExp): 
+    bexp: str
+
+@dataclass(frozen=True)
+class OrNode(BExp): 
+    eb1: BExp
+    eb2: BExp
+
+@dataclass(frozen=True)
+class AndNode(BExp): 
+    eb1: BExp
+    eb2: BExp
+
+@dataclass(frozen=True)
+class NotNode(BExp): 
+    eb: BExp
+
+#transitions
+class Variant: 
+    pass
+
+class Reject(Variant): pass
+class Acc(Variant): pass
+class Brk(Variant): pass
+class Ret(Variant): pass
+class Exc(Variant): pass
+
+@dataclass(frozen=True)
+class To(Variant):
+    state: int
+    pact: Any
+
+@dataclass(frozen=True)
+class Jmp(Variant):
+    label: str
+
+
+def pprint_res(res: Variant) -> str:
+    if isinstance(res, Reject): return "Reject"
+    if isinstance(res, Acc): return "Accept"
+    if isinstance(res, To): return f"to s{res.state}, pact({res.pact})"
+    if isinstance(res, Brk): return "Break"
+    if isinstance(res, Ret): return "Returns"
+    if isinstance(res, Jmp): return f"Jmp {res.label}"
+    if isinstance(res, Exc): return "Exception"
+    return "Unknown"
+
+PStateType = Callable[[], List[Tuple[BExp, Variant]]]
+
+def uni_cont(p_state1: PStateType, p_state2: PStateType) -> PStateType:
+    def closure() -> List[Tuple[BExp, Variant]]:
+        res = []
+        for guard1, val1 in p_state1():
+            if isinstance(val1, Acc):
+                for guard2, val2 in p_state2():
+                    res.append((AndNode(guard1, guard2), val2))
+            else:
+                res.append((guard1, val1))
+        return res
+    return closure
+
+def exc_cont(p_state1: PStateType, p_state2: PStateType) -> PStateType:
+    def closure() -> List[Tuple[BExp, Variant]]:
+        res = []
+        for guard1, val1 in p_state1():
+            if isinstance(val1, Exc):
+                for guard2, val2 in p_state2():
+                    res.append((AndNode(guard1, guard2), val2))
+            else:
+                res.append((guard1, val1))
+        return res
+    return closure
+
+@dataclass
+class Automaton:
+    states: Set[int]
+    labels: Set[str]
+    p_bools: Set[Any]
+    start: int
+    trans: Callable[[int], PStateType]
+    jumps: Callable[[str], PStateType]
+
+    def to_gkat_automaton(self) -> GKATAutomaton:
+        resolved_jumps = resolve_jumps(self.jumps, self.labels)
+
+        explored_states: Set[int] = set()
+        todo_states: List[int] = [self.start] if self.start is not None else []
+        final_trans_map: Dict[int, List[Tuple[BExp, Any]]] = {}
+
+        while todo_states:
+            s = todo_states.pop(0)
+            if s in explored_states:
+                continue
+
+            explored_states.add(s)
+            fully_resolved = []
+
+            for guard, res in self.trans(s)():
+                if isinstance(res, Jmp):
+                    for j_guard, j_res in resolved_jumps(res.label)():
+                        fully_resolved.append((AndNode(guard, j_guard), j_res))
+                else:
+                    fully_resolved.append((guard, res))
+
+            state_clean_paths = []
+            for guard, res in fully_resolved:
+                if isinstance(res, (Acc, Ret)):
+                    state_clean_paths.append((guard, GKATAccept()))
+                elif isinstance(res, To):
+                    state_clean_paths.append((guard, GKATTo(state=res.state, pact=res.pact)))
+                    if res.state not in explored_states and res.state not in todo_states:
+                        todo_states.append(res.state)
+            
+            if state_clean_paths:
+                final_trans_map[s] = state_clean_paths
+
+        return GKATAutomaton(p_bools=self.p_bools, trans_map=final_trans_map, start=self.start)
+
+def resolve_jumps(jumps_fn: Callable[[str], PStateType], labels: Set[str]) -> Callable[[str], PStateType]:
+    jump_cache: Dict[str, List[Tuple[BExp, Variant]]] = {}
+
+    def compute_rec(l: str, visited: Set[str]) -> List[Tuple[BExp, Variant]]:
+        if l in visited:
+            return [(OneNode(), Reject())]
+        if l in jump_cache:
+            return jump_cache[l]
+
+        current_visited = visited.union({l})
+        resolved_paths = []
+
+        for guard, res in jumps_fn(l)():
+            if isinstance(res, Jmp):
+                for nested_guard, nested_res in compute_rec(res.label, current_visited):
+                    resolved_paths.append((AndNode(guard, nested_guard), nested_res))
+            else:
+                resolved_paths.append((guard, res))
+        return resolved_paths
+
+    for label in labels:
+        jump_cache[label] = compute_rec(label, set())
+
+    return lambda l: lambda: jump_cache.get(l, [(OneNode(), Reject())])
+
+@dataclass
+class AutomatonPStart:
+    states: Set[int]
+    labels: Set[str]
+    p_bools: Set[str]
+    p_start: PStateType
+    trans: Callable[[int], PStateType]
+    jumps: Callable[[str], PStateType]
+
+    def shift_and_combine(self, other: 'AutomatonPStart') -> 'AutomatonPStart':
+        max_left = max(self.states) if self.states else 0
+        shifted_right_states = {s + max_left for s in other.states}
+        
+        def shift_res(res: Variant) -> Variant:
+            if isinstance(res, To):
+                return To(state=res.state + max_left, pact=res.pact)
+            return res
+
+        def combined_trans(s: int) -> PStateType:
+            def closure() -> List[Tuple[BExp, Variant]]:
+                if s in self.states:
+                    return self.trans(s)()
+                return [(g, shift_res(v)) for g, v in other.trans(s - max_left)()]
+            return closure
+
+        def combined_jump(l: str) -> PStateType:
+            def closure() -> List[Tuple[BExp, Variant]]:
+                if l in self.labels:
+                    return self.jumps(l)()
+                elif l in other.labels:
+                    return [(g, shift_res(v)) for g, v in other.jumps(l)()]
+                return [(OneNode(), Reject())]
+            return closure
+
+        return AutomatonPStart(
+            states=self.states.union(shifted_right_states),
+            labels=self.labels.union(other.labels),
+            p_bools=self.p_bools.union(other.p_bools),
+            p_start=self.p_start,
+            trans=combined_trans,
+            jumps=combined_jump
+        )
+
+    def to_mid_automaton(self) -> Automaton:
+        new_start_id = (max(self.states) if self.states else 0) + 1
+        return Automaton(
+            states=self.states.union({new_start_id}), 
+            labels=self.labels, 
+            p_bools=self.p_bools,
+            start=new_start_id, 
+            trans=lambda s: self.p_start if s == new_start_id else self.trans(s), 
+            jumps=self.jumps
+        )
+
+    def to_gkat_automaton(self) -> GKATAutomaton:
+        return self.to_mid_automaton().to_gkat_automaton()
+
+
+def resolve_break(p_state: PStateType) -> PStateType:
+    return lambda: [(g, Acc() if isinstance(v, Brk) else v) for g, v in p_state()]
+
+#state generator
+class StateGenerator:
+    def __init__(self):
+        self.counter = 1
+
+    def fresh(self) -> int:
+        self.counter += 1
+        return self.counter
+
+# Thompson Construction for CFGKAT
+def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
+    p_bools = p_bools_of(exp)
+
+    if exp is None:
+        return AutomatonPStart(
+            states=set(), labels=set(), p_bools=p_bools,
+            p_start=lambda: [(OneNode(), Acc())],
+            trans=lambda s: lambda: [], jumps=lambda l: lambda: []
+        )
+
+    if isinstance(exp, Test):
+        return AutomatonPStart(
+            states=set(), labels=set(), p_bools=p_bools,
+            p_start=lambda: [(exp.bexp, Acc()), (NotNode(exp.bexp), Reject())],
+            trans=lambda s: lambda: [], jumps=lambda l: lambda: []
+        )
+
+    elif isinstance(exp, Action):
+        s1 = state_gen.fresh()
+        return AutomatonPStart(
+            states={s1}, labels=set(), p_bools=p_bools,
+            p_start=lambda: [(OneNode(), To(state=s1, pact=exp.pact))],
+            trans=lambda s: lambda: [(OneNode(), Acc())] if s == s1 else [],
+            jumps=lambda l: lambda: []
+        )
+
+    elif isinstance(exp, Seq):
+        a1 = thomp_contr(exp.e1, state_gen)
+        a2 = thomp_contr(exp.e2, state_gen)
+        comb = a1.shift_and_combine(a2)
+
+        max_left = max(a1.states) if a1.states else 0
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+
+        return AutomatonPStart(
+            states=comb.states, labels=comb.labels, p_bools=p_bools,
+            p_start=uni_cont(a1.p_start, shifted_right_start),
+            trans=lambda s: uni_cont(comb.trans(s), shifted_right_start) if s in a1.states else comb.trans(s),
+            jumps=lambda l: uni_cont(comb.jumps(l), shifted_right_start) if l in a1.labels else comb.jumps(l)
+        )
+
+    elif isinstance(exp, If):
+        a1 = thomp_contr(exp.e1, state_gen)
+        a2 = thomp_contr(exp.e2, state_gen)
+        comb = a1.shift_and_combine(a2)
+
+        max_left = max(a1.states) if a1.states else 0
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+
+        def if_start() -> List[Tuple[BExp, Any]]:
+            res = []
+            for g, v in a1.p_start(): res.append((AndNode(exp.cond, g), v))
+            for g, v in shifted_right_start(): res.append((AndNode(NotNode(exp.cond), g), v))
+            return res
+
+        return AutomatonPStart(
+            states=comb.states, labels=comb.labels, p_bools=p_bools,
+            p_start=if_start, trans=comb.trans, jumps=comb.jumps
+        )
+
+    elif isinstance(exp, While):
+        a = thomp_contr(exp.body, state_gen)
+        
+        def loop_pstart() -> List[Tuple[BExp, Any]]:
+            res = []
+            for g, v in a.p_start():
+                res.append((AndNode(exp.cond, g), Reject() if isinstance(v, Acc) else v))
+            res.append((NotNode(exp.cond), Acc()))
+            return res
+        
+        resolved_pstart = resolve_break(loop_pstart)
+
+        return AutomatonPStart(
+            states=a.states, labels=a.labels, p_bools=p_bools,
+            p_start=resolved_pstart,
+            trans=lambda s: resolve_break(uni_cont(a.trans(s), resolved_pstart)),
+            jumps=lambda l: uni_cont(a.jumps(l), resolved_pstart)
+        )
+
+    elif isinstance(exp, Try):
+        a1 = thomp_contr(exp.body, state_gen)
+        a2 = thomp_contr(exp.handler, state_gen)
+        comb = a1.shift_and_combine(a2)
+
+        max_left = max(a1.states) if a1.states else 0
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+
+        return AutomatonPStart(
+            states=comb.states, labels=comb.labels, p_bools=p_bools,
+            p_start=exc_cont(a1.p_start, shifted_right_start),
+            trans=lambda s: exc_cont(comb.trans(s), shifted_right_start) if s in a1.states else comb.trans(s),
+            jumps=lambda l: exc_cont(comb.jumps(l), shifted_right_start) if l in a1.labels else comb.jumps(l)
+        )
+
+    elif isinstance(exp, Break):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Brk())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+    elif isinstance(exp, Return):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Ret())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+    elif isinstance(exp, Goto):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Jmp(label=exp.label))], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+    elif isinstance(exp, Label):
+        return AutomatonPStart(states=set(), labels={exp.name}, p_bools=p_bools, p_start=lambda: [(OneNode(), Acc())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [(OneNode(), Acc())] if exp.name == l else [(OneNode(), Reject())])
+    elif isinstance(exp, Throw):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Exc())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+    return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Reject())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+
+def p_bools_of(exp: Any) -> Set[str]:
+    if exp is None: return set()
+    def collect_bexp(bexp: Any) -> Set[str]:
+        if bexp is None: return set()
+        if isinstance(bexp, PBoolNode): return {bexp.bexp}
+        if isinstance(bexp, NotNode): return collect_bexp(bexp.eb)
+        if isinstance(bexp, (AndNode, OrNode)): return collect_bexp(bexp.eb1).union(collect_bexp(bexp.eb2))
+        if isinstance(bexp, str): return {bexp}
+        return set()
+
+    if isinstance(exp, Test): return collect_bexp(exp.bexp)
+    elif isinstance(exp, Seq): return p_bools_of(exp.e1).union(p_bools_of(exp.e2))
+    elif isinstance(exp, If): return collect_bexp(exp.cond).union(p_bools_of(exp.e1)).union(p_bools_of(exp.e2))
+    elif isinstance(exp, While): return collect_bexp(exp.cond).union(p_bools_of(exp.body))
+    elif isinstance(exp, Try): return p_bools_of(exp.body).union(p_bools_of(exp.handler))
+    return set()
+
+def pprint(exp: Any) -> str:
+    if exp is None: return "skip"
+    if isinstance(exp, Test): return pprint_bexp(exp.bexp)
+    if isinstance(exp, Action):
+        act_name = getattr(exp.pact, 'name', str(exp.pact))
+        clean_act = act_name[1:] if (act_name.startswith('p') or act_name.startswith('b')) else act_name
+        return f"pact({clean_act})" if clean_act != "0" else "0"
+    if isinstance(exp, Seq): return f"{pprint(exp.e1)}; {pprint(exp.e2)}"
+    if isinstance(exp, If): return f"if {pprint_bexp(exp.cond)} then {pprint(exp.e1)} else {pprint(exp.e2 if exp.e2 is not None else 'skip')} endif"
+    if isinstance(exp, While): return f"while {pprint_bexp(exp.cond)} do {pprint(exp.body)} endwhile"
+    if isinstance(exp, Try): return f"try {pprint(exp.body)} catch {pprint(exp.handler)} endtry"
+    if isinstance(exp, Break): return "break"
+    if isinstance(exp, Return): return "return"
+    if isinstance(exp, Goto): return f"goto {exp.label}"
+    if isinstance(exp, Label): return f"label {exp.name}"
+    if isinstance(exp, Throw): return "throw"
+    return "unknown"
+
+def pprint_bexp(bexp: Any) -> str:
+    if isinstance(bexp, OneNode) or bexp == "1" or bexp is True: return "true"
+    if isinstance(bexp, ZeroNode) or bexp == "0" or bexp is False: return "false"
+    if isinstance(bexp, PBoolNode): return f"pbool({bexp.bexp})"
+    if isinstance(bexp, NotNode): return f"¬({pprint_bexp(bexp.eb)})"
+    if isinstance(bexp, AndNode): return f"{pprint_bexp(bexp.eb1)} ∧ {pprint_bexp(bexp.eb2)}"
+    if isinstance(bexp, OrNode): return f"{pprint_bexp(bexp.eb1)} ∨ {pprint_bexp(bexp.eb2)}"
+    return str(bexp)
