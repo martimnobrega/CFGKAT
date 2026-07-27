@@ -89,7 +89,7 @@ class GKATAutomaton:
 
 #Bisimulation
 def convert_to_z3(guard, z3_vars: Dict[str, Any]) -> Any:
-    from conversionSymbolic.CFGKAT import OneNode, ZeroNode, PBoolNode, NotNode, AndNode, OrNode
+    from automata.CFGKAT import OneNode, ZeroNode, PBoolNode, NotNode, AndNode, OrNode
 
     if is_expr(guard) or isinstance(guard, bool): return guard
     if isinstance(guard, OneNode): return True

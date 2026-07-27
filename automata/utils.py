@@ -1,6 +1,6 @@
 from typing import Any
-from conversionSymbolic.GKAT import GKATAutomaton, check_bisim, To, Accept, convert_to_z3
-from conversionSymbolic.CFGKAT import thomp_contr, StateGenerator
+from automata.GKAT import GKATAutomaton, check_bisim, To, Accept, convert_to_z3
+from automata.CFGKAT import thomp_contr, StateGenerator
 from collections import defaultdict
 from z3 import simplify, Or, is_expr
 

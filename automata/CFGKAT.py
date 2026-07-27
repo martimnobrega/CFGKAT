@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from typing import Any, Callable, List, Tuple, Set, Dict
-from conversionSymbolic.GKAT import GKATAutomaton, Accept as GKATAccept, To as GKATTo
+from automata.GKAT import GKATAutomaton, Accept as GKATAccept, To as GKATTo
 
 #program expressions
 class Exp: 

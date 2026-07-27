@@ -1,7 +1,7 @@
 import re
 from typing import List
 
-from conversionSymbolic.CFGKAT import (
+from automata.CFGKAT import (
     Exp, Seq, If, While, Try, Action, Goto, Label as LabelNode, 
     Break, Return, Throw, 
     BExp, PBoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode

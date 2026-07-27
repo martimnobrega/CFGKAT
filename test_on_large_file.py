@@ -1,10 +1,12 @@
-from my_ast import MyAst
-from transform import transform
+from transformation.my_ast import MyAst
+from transformation.transform import transform
 from time import time
 import tracemalloc 
 import sys
 sys.setrecursionlimit(50000)
 
+
+#Creates synthetic code file and tests the transformation on it, measuring time and memory usage
 def generate_single_massive_function_string(num_blocks):
     lines = []
     lines.append("int main() {")
@@ -27,12 +29,13 @@ def generate_single_massive_function_string(num_blocks):
 if __name__ == "__main__":
     test_sizes = [10, 25, 50, 75, 100, 200, 400, 600, 800, 1000, 1500] 
     
-    print(f"{'Number of goto statements':<22}{'Time (seconds)':<18}{'Peak Memory (MB)':<16}")
+    print(f"{'Number of goto statements':<22}{'Number of lines':<18}{'Time (seconds)':<18}{'Peak Memory (MB)':<16}")
     print("-" * 56)
     
     for blocks in test_sizes:
         code_string = generate_single_massive_function_string(blocks)
-        
+        #number of lines in the code_string
+        num_lines = len(code_string.splitlines())
         ast = MyAst()
         ast.build_from_c_code(code_string)
 
@@ -45,4 +48,4 @@ if __name__ == "__main__":
         peak_mb = peak / (1024 * 1024)
         elapsed_time = end_time - start_time
         
-        print(f"{blocks:<22}{elapsed_time:<18.4f}{peak_mb:<16.4f}")
+        print(f"{blocks:<22}{num_lines:<18}{elapsed_time:<18.4f}{peak_mb:<16.4f}")

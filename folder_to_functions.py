@@ -1,6 +1,5 @@
-from my_ast import MyAst, Node
-from transform import transform
-from criteria import check_criteria, check_continue, check_switch, check_function_definition_inside_function_definition, check_error_node
+from transformation.my_ast import MyAst, Node
+from transformation.criteria import check_criteria, check_continue, check_switch, check_function_definition_inside_function_definition, check_error_node
 import os
 import sys
 sys.setrecursionlimit(10000)
@@ -60,13 +59,14 @@ def process_function(func_node, output_folder, file_name, debug=False):
         passed = False
         CONTINUE_COUNT += 1
 
+    #Some macros are considered function definitions by tree-sitter, so we filter them out by checking if there is a function definition inside a function definition
     has_function_definition_inside_function_definition = check_function_definition_inside_function_definition(ast)
     if has_function_definition_inside_function_definition:
         passed = False
         OTHER_FAIL_COUNT += 1
 
     has_error_node = check_error_node(ast)
-    if has_error_node:
+    if has_error_node or func_node.type == "ERROR":
         passed = False
         OTHER_FAIL_COUNT += 1
 
@@ -107,16 +107,24 @@ def process_folder(path, output_folder):
         file_name = file_name[:-2]
         process_file_ast(ast.root, output_folder, file_name)
 
-if __name__ == "__main__":
-    folder_path = "linux"
-    output_folder = "linux_functions"
-    os.makedirs(output_folder, exist_ok=True)
-    process_folder(folder_path, output_folder)
 
-    print(f"Total functions processed: {TOT_FUNCTIONS}")
-    print(f"Clean functions: {CLEAN_FUNCTIONS}")
-    print(f"Functions with switch statements: {SWITCH_COUNT}")
-    print(f"Functions with continue statements: {CONTINUE_COUNT}")
-    print(f"Functions failing criteria: {CRITERIA_FAIL_COUNT}")
-    print(f"Functions with no gotos or labels: {NO_GOTO_COUNT}")
-    print(f"Functions with other issues: {OTHER_FAIL_COUNT}")
+#Split the functions in a folder of C code files into separate files, filtering out functions that do not meet the criteria
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        folder_path = sys.argv[1]
+        output_folder = sys.argv[2]
+
+        os.makedirs(output_folder, exist_ok=True)
+        process_folder(folder_path, output_folder)
+
+        print(f"Total functions processed: {TOT_FUNCTIONS}")
+        print(f"Clean functions: {CLEAN_FUNCTIONS}")
+        print(f"Functions with switch statements: {SWITCH_COUNT}")
+        print(f"Functions with continue statements: {CONTINUE_COUNT}")
+        print(f"Functions failing criteria: {CRITERIA_FAIL_COUNT}")
+        print(f"Functions with no gotos or labels: {NO_GOTO_COUNT}")
+        print(f"Functions with other issues: {OTHER_FAIL_COUNT}")
+    else:
+        print("Usage: python folder_to_functions.py <input_folder> <output_folder>")
+
+    
