@@ -21,4 +21,4 @@ The project is split into core algebraic logic, transformation rules, and benchm
 To transform a single C file containing `goto` statements:
 
 ```bash
-python transform_file.py --input path/to/legacy_file.c --output path/to/transformed_file.c
+python transform_file.py --input path/to/legacy_file --output path/to/transformed_file
