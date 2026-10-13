@@ -5,16 +5,6 @@ import hashlib
 C_LANGUAGE = Language(tsc.language())
 parser = Parser(C_LANGUAGE)
 
-def print_node_types():
-    print(f"Total node types supported: {C_LANGUAGE.node_kind_count}\n")
-
-    for i in range(C_LANGUAGE.node_kind_count):
-        type_name = C_LANGUAGE.node_kind_for_id(i)
-        is_named = C_LANGUAGE.node_kind_is_named(i)
-        
-        label = "[Named]" if is_named else "[Anon] "
-        print(f"ID {i:3}: {label} {type_name}")
-
 class Node:
     def __init__(self, node_type, text=None, parent=None):
         self.type = node_type
@@ -171,8 +161,8 @@ class MyAst:
                 return str(int(hashlib.md5(t.encode()).hexdigest(), 16) % 10**9) if t else "000000000"
 
             def to_pbool(n, semi=False):
-                combined = "".join(self.to_code(n)).strip().rstrip(';')
-                # need to know if combined is true (which is 1 in C) or false (which is 0 in C)
+                raw = "".join(self.to_code(n)).strip().rstrip(';')
+                combined = " ".join(raw.replace("(", "").replace(")", "").split())
                 if combined in ["0", "false", "1", "true"]:
                     n.type = "pbool"
                     n.text = None
@@ -317,8 +307,54 @@ class MyAst:
                     blind_bool(ret_value)
                 return
             
-            # 7. statements
-            elif node.type in ["declaration", "expression_statement", "update_expression", "assignment_expression", "comma_expression", "continue_statement"]:
+            #7 Switch
+            elif node.type == "switch_statement":
+                # Do NOT call blind_bool on the selector (x); leave it clean
+                # so case_statement can read the raw identifier (e.g. "x")
+                body = find_child_with_type(node, "compound_statement")
+                if body:
+                    blind_rec(self, body)
+                return
+
+            # 8. Case / Default Clauses
+            elif node.type == "case_statement":
+                selector_txt = ""
+                switch_node = node.parent.parent if (node.parent and node.parent.parent) else None
+                if switch_node and switch_node.type == "switch_statement":
+                    paren_node = find_child_with_type(switch_node, "parenthesized_expression")
+                    if paren_node:
+                        inner = next((c for c in paren_node.children if c.type not in ["(", ")"]), None)
+                        if inner:
+                            selector_txt = self.to_code(inner).strip()
+
+                colon_seen = False
+                for idx, child in enumerate(list(node.children)):
+                    if child.type in ["case", "default"]:
+                        continue
+                    if child.type == ":":
+                        colon_seen = True
+                        continue
+
+                    if not colon_seen:
+                        if selector_txt:
+                            # Synthesize (selector == case_val) binary_expression
+                            bin_node = Node("binary_expression", parent=node)
+                            bin_node.children = [
+                                Node("identifier", text=selector_txt, parent=bin_node),
+                                Node("==", text="==", parent=bin_node),
+                                child
+                            ]
+                            child.parent = bin_node
+                            blind_bool(bin_node)
+                            node.children[idx] = bin_node
+                        else:
+                            blind_bool(child)
+                    else:
+                        blind_rec(self, child)
+                return
+            
+            #9 statements
+            elif node.type in ["declaration", "expression_statement", "update_expression", "assignment_expression", "comma_expression"]:
                 
                 # FIX: If it's a global declaration outside a function body, completely drop it!
                 if node.type == "declaration" and node.parent and node.parent.type == "translation_unit":
@@ -336,16 +372,13 @@ class MyAst:
                 to_pact(node, semi=(node.children and self.to_code(node.children[-1]).strip() == ";"))
                 return
 
-            #8 goto and label
+            #10 goto and label
             elif node.type in ["labeled_statement", "goto_statement"]:
                 for child in node.children:
                     if child.type not in ["statement_identifier", "identifier"] and self.to_code(child).strip() not in ["goto", ":"]:
                         blind_rec(self, child)
                 return
 
-            if self.to_code(node).strip() in ["break", "throw"]: return
+            if self.to_code(node).strip() in ["break", "throw", "continue"]: return
             for child in list(node.children): blind_rec(self, child)
         blind_rec(self)
-
-if __name__ == "__main__":
-    print_node_types()

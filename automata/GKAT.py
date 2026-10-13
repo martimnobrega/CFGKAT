@@ -10,7 +10,7 @@ class UnionFindNode:
 
     def find(self) -> 'UnionFindNode':
         if self.parent != self:
-            self.parent = self.parent.find()  # Path compression
+            self.parent = self.parent.find()
         return self.parent
 
     def union(self, other: 'UnionFindNode') -> bool:
@@ -64,7 +64,6 @@ class GKATAutomaton:
 
         lines.append("trans_map:")
         for s in self.trans_map.keys():
-            # Group paths by target representation to leverage Z3 coalescing logic
             grouped_targets = {}
             for guard, res in self.trans_map.get(s, []):
                 if isinstance(res, Accept):

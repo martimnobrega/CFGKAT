@@ -104,28 +104,6 @@ def check_criteria(ast, debug=False):
         print("All criteria met")
     return (True,0)
 
-def check_continue(ast):
-    def has_continue(node):
-        if node.type == "continue_statement":
-            return True
-        for child in node.children:
-            if has_continue(child):
-                return True
-        return False
-    
-    return has_continue(ast.root)
-
-def check_switch(ast):
-    def has_switch(node):
-        if node.type == "switch_statement":
-            return True
-        for child in node.children:
-            if has_switch(child):
-                return True
-        return False
-    
-    return has_switch(ast.root)
-
 def check_function_definition_inside_function_definition(ast):
     def walk_tree(node, inside_function=False):
         if node.type == "function_definition":

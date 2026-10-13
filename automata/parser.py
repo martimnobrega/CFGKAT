@@ -2,9 +2,9 @@ import re
 from typing import List
 
 from automata.CFGKAT import (
-    Exp, Seq, If, While, Try, Action, Goto, Label as LabelNode, 
-    Break, Return, Throw, 
-    BExp, PBoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode
+    Exp, Seq, If, While, Try, Action, Switch, Goto, Label as LabelNode, 
+    Break, Return, Throw, Continue, 
+    BExp, PBoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode, Skip
 )
 
 class AstToCfgkatCompiler:
@@ -121,7 +121,7 @@ class AstToCfgkatCompiler:
             guard_formula = self.parse_condition_tree(node.children[1])
             body = self.compile_node(node.children[2]) if len(node.children) > 2 else None
             if body is None:
-                body = Break()
+                body = Skip()  # Use Skip for empty loop bodies instead of None
             return While(cond=guard_formula, body=body)
 
         if node.type == "for_statement":
@@ -178,12 +178,52 @@ class AstToCfgkatCompiler:
 
         if node.type in ["throw_statement", "throw"]:
             return Throw()
+        
+        # 5. Switch Statements
+        if node.type == "switch_statement":
+            # 1. Locate the body compound_statement
+            body_node = next((c for c in node.children if c and c.type == "compound_statement"), None)
+            if not body_node:
+                return None
+
+            cases = []
+            default_body = None
+
+            # 2. Iterate through case_statement children inside the compound_statement
+            for child in body_node.children:
+                if child is None or child.type != "case_statement":
+                    continue
+
+                # Find the colon ':' separating the label from the branch body
+                colon_idx = next((i for i, c in enumerate(child.children) if c and c.type == ":"), -1)
+                if colon_idx == -1:
+                    continue
+
+                # Statements after the colon form the body of this case
+                stmt_nodes = child.children[colon_idx + 1:]
+                compiled_stmts = [self.compile_node(s) for s in stmt_nodes if s is not None and s.type not in [";"]]
+                compiled_body = self.mk_flat_sequence([s for s in compiled_stmts if s is not None])
+
+                # Check if this is 'default:' or 'case <cond>:'
+                is_default = any(c.type == "default" for c in child.children[:colon_idx])
+                if is_default:
+                    default_body = compiled_body
+                else:
+                    # The guard expression sits before the colon
+                    guard_node = next(
+                        (c for c in child.children[:colon_idx] if c and c.type not in ["case", ":"]), 
+                        None
+                    )
+                    guard_cond = self.parse_condition_tree(guard_node) if guard_node else OneNode()
+                    cases.append((guard_cond, compiled_body))
+
+            return Switch(cases=cases, default=default_body)
             
-        # 3. Skip standalone catch statements so they don't print twice
+        # 6. Skip standalone catch statements so they don't print twice
         if node.type == "catch_statement":
             return None
 
-        # 5. Primitives, Controls, and Jumps
+        # 7. Primitives, Controls, and Jumps
         if node.type == "pact":
             text_val = node.children[0].text if node.children else getattr(node, 'text', None)
             action_id = self.extract_action_id(text_val)
@@ -194,6 +234,9 @@ class AstToCfgkatCompiler:
 
         if node.type in ["return_statement", "return"]:
             return Return()
+        
+        if node.type in ["continue_statement", "continue"]:
+            return Continue()
 
         if node.type == "goto_statement":
             lbl_node = next(c for c in node.children if c and c.type in ["identifier", "statement_identifier"])
@@ -211,7 +254,7 @@ class AstToCfgkatCompiler:
                 return Seq(label_prefix, self.mk_flat_sequence(active_remainder))
             return label_prefix
 
-        # Sanitizer Gate for unhandled AST leaves
+        # 8. Sanitizer Gate for unhandled AST leaves
         node_text = (getattr(node, 'text', '') or '').strip().rstrip(';')
         if node_text and not any(token in node.type for token in ["comment", "ERROR", "parameter", "type"]):
             fallback_hash = abs(hash(node_text)) % 10**9

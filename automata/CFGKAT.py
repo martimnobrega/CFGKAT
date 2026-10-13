@@ -36,6 +36,11 @@ class Try(Exp):
     handler: Exp
 
 @dataclass(frozen=True)
+class Switch(Exp): 
+    cases: List[Tuple[BExp, Exp]]
+    default: Exp
+
+@dataclass(frozen=True)
 class Goto(Exp): 
     label: str
 
@@ -46,6 +51,7 @@ class Label(Exp):
 class Break(Exp): pass
 class Return(Exp): pass
 class Throw(Exp): pass
+class Continue(Exp): pass
 
 #boolean algebra stuff
 class BExp: 
@@ -72,6 +78,10 @@ class AndNode(BExp):
 class NotNode(BExp): 
     eb: BExp
 
+@dataclass(frozen=True)
+class Skip(BExp):
+    pass
+
 #transitions
 class Variant: 
     pass
@@ -81,6 +91,7 @@ class Acc(Variant): pass
 class Brk(Variant): pass
 class Ret(Variant): pass
 class Exc(Variant): pass
+class Con(Variant): pass
 
 @dataclass(frozen=True)
 class To(Variant):
@@ -121,6 +132,18 @@ def exc_cont(p_state1: PStateType, p_state2: PStateType) -> PStateType:
         res = []
         for guard1, val1 in p_state1():
             if isinstance(val1, Exc):
+                for guard2, val2 in p_state2():
+                    res.append((AndNode(guard1, guard2), val2))
+            else:
+                res.append((guard1, val1))
+        return res
+    return closure
+
+def continue_cont(p_state1: PStateType, p_state2: PStateType) -> PStateType:
+    def closure() -> List[Tuple[BExp, Variant]]:
+        res = []
+        for guard1, val1 in p_state1():
+            if isinstance(val1, Con) or isinstance(val1, Acc):
                 for guard2, val2 in p_state2():
                     res.append((AndNode(guard1, guard2), val2))
             else:
@@ -335,7 +358,8 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         def loop_pstart() -> List[Tuple[BExp, Any]]:
             res = []
             for g, v in a.p_start():
-                res.append((AndNode(exp.cond, g), Reject() if isinstance(v, Acc) else v))
+                is_zero_step = isinstance(v, Acc) or isinstance(v, Con)
+                res.append((AndNode(exp.cond, g), Reject() if is_zero_step else v))
             res.append((NotNode(exp.cond), Acc()))
             return res
         
@@ -344,8 +368,8 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         return AutomatonPStart(
             states=a.states, labels=a.labels, p_bools=p_bools,
             p_start=resolved_pstart,
-            trans=lambda s: resolve_break(uni_cont(a.trans(s), resolved_pstart)),
-            jumps=lambda l: uni_cont(a.jumps(l), resolved_pstart)
+            trans=lambda s: resolve_break(continue_cont(a.trans(s), resolved_pstart)),
+            jumps=lambda l: resolve_break(continue_cont(a.jumps(l), resolved_pstart))
         )
 
     elif isinstance(exp, Try):
@@ -362,7 +386,63 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
             trans=lambda s: exc_cont(comb.trans(s), shifted_right_start) if s in a1.states else comb.trans(s),
             jumps=lambda l: exc_cont(comb.jumps(l), shifted_right_start) if l in a1.labels else comb.jumps(l)
         )
+    
+    elif isinstance(exp, Switch):
+        # Base case: default branch
+        res_a = thomp_contr(exp.default, state_gen)
+        # For default, the guarded entry and the fallthrough entry are identical
+        fallthrough_start = res_a.p_start
 
+        for guard, body in reversed(exp.cases):
+            b_a = thomp_contr(body, state_gen)
+            comb = b_a.shift_and_combine(res_a)
+            max_l = max(b_a.states) if b_a.states else 0
+            
+            # 1. Shifted fallthrough entry to the next branch (UNGUARDED)
+            sh_fallthrough = lambda ft=fallthrough_start, m=max_l: [
+                (g, To(v.state + m, v.pact) if isinstance(v, To) else v)
+                for g, v in ft()
+            ]
+
+            # 2. Shifted guarded entry for when the guard fails (ELSE branch)
+            sh_else = lambda a=res_a, m=max_l: [
+                (g, To(v.state + m, v.pact) if isinstance(v, To) else v)
+                for g, v in a.p_start()
+            ]
+
+            # 3. Always apply uni_cont (it handles empty blocks and jumps perfectly)
+            curr_fallthrough = uni_cont(b_a.p_start, sh_fallthrough)
+
+            # 4. Guarded switch dispatch entry point
+            def switch_step(g_cond=guard, s_then=curr_fallthrough, s_else=sh_else):
+                return [(AndNode(g_cond, g), v) for g, v in s_then()] + \
+                       [(AndNode(NotNode(g_cond), g), v) for g, v in s_else()]
+
+            res_a = AutomatonPStart(
+                states=comb.states,
+                labels=comb.labels,
+                p_bools=comb.p_bools,
+                p_start=switch_step,
+                trans=lambda s, c=comb, sh_ft=sh_fallthrough, b_st=b_a.states: (
+                    uni_cont(c.trans(s), sh_ft) if s in b_st else c.trans(s)
+                ),
+                jumps=lambda l, c=comb, sh_ft=sh_fallthrough, b_lbl=b_a.labels: (
+                    uni_cont(c.jumps(l), sh_ft) if l in b_lbl else c.jumps(l)
+                )
+            )
+
+            # Update fallthrough entry for the next iteration to the current case's body
+            fallthrough_start = curr_fallthrough
+
+        return AutomatonPStart(
+            states=res_a.states, labels=res_a.labels, p_bools=p_bools,
+            p_start=resolve_break(res_a.p_start),
+            trans=lambda s: resolve_break(res_a.trans(s)),
+            jumps=lambda l: resolve_break(res_a.jumps(l))
+        )
+    
+    elif isinstance(exp, Skip):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Acc())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
     elif isinstance(exp, Break):
         return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Brk())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
     elif isinstance(exp, Return):
@@ -373,6 +453,8 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         return AutomatonPStart(states=set(), labels={exp.name}, p_bools=p_bools, p_start=lambda: [(OneNode(), Acc())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [(OneNode(), Acc())] if exp.name == l else [(OneNode(), Reject())])
     elif isinstance(exp, Throw):
         return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Exc())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
+    elif isinstance(exp, Continue):
+        return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Con())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
     return AutomatonPStart(states=set(), labels=set(), p_bools=p_bools, p_start=lambda: [(OneNode(), Reject())], trans=lambda s: lambda: [], jumps=lambda l: lambda: [])
 
 def p_bools_of(exp: Any) -> Set[str]:
@@ -390,6 +472,11 @@ def p_bools_of(exp: Any) -> Set[str]:
     elif isinstance(exp, If): return collect_bexp(exp.cond).union(p_bools_of(exp.e1)).union(p_bools_of(exp.e2))
     elif isinstance(exp, While): return collect_bexp(exp.cond).union(p_bools_of(exp.body))
     elif isinstance(exp, Try): return p_bools_of(exp.body).union(p_bools_of(exp.handler))
+    elif isinstance(exp, Switch):
+        res = set()
+        for guard, body in exp.cases:
+            res = res.union(collect_bexp(guard)).union(p_bools_of(body))
+        return res.union(p_bools_of(exp.default))
     return set()
 
 def pprint(exp: Any) -> str:
@@ -403,6 +490,10 @@ def pprint(exp: Any) -> str:
     if isinstance(exp, If): return f"if {pprint_bexp(exp.cond)} then {pprint(exp.e1)} else {pprint(exp.e2 if exp.e2 is not None else 'skip')} endif"
     if isinstance(exp, While): return f"while {pprint_bexp(exp.cond)} do {pprint(exp.body)} endwhile"
     if isinstance(exp, Try): return f"try {pprint(exp.body)} catch {pprint(exp.handler)} endtry"
+    elif isinstance(exp, Switch):
+        cases_str = " ".join([f"case {pprint_bexp(g)}: {pprint(b)}" for g, b in exp.cases])
+        def_str = f" default: {pprint(exp.default)}" if exp.default is not None else ""
+        return f"switch {{ {cases_str}{def_str} }}"
     if isinstance(exp, Break): return "break"
     if isinstance(exp, Return): return "return"
     if isinstance(exp, Goto): return f"goto {exp.label}"
