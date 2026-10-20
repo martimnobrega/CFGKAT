@@ -5,6 +5,9 @@ from automata.GKAT import GKATAutomaton, Accept as GKATAccept, To as GKATTo
 #program expressions
 class Exp: 
     pass
+    
+class BExp: 
+    pass
 
 @dataclass(frozen=True)
 class Test(Exp): 
@@ -54,8 +57,6 @@ class Throw(Exp): pass
 class Continue(Exp): pass
 
 #boolean algebra stuff
-class BExp: 
-    pass
 
 class ZeroNode(BExp): pass
 class OneNode(BExp): pass
