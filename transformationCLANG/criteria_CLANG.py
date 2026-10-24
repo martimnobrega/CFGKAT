@@ -31,11 +31,7 @@ def get_labels_gotos(node: ASTNode, depth: int = 0, cur_path: List[ASTNode] = No
 
     return sequence
 
-
 def check_function_criteria(func: FunctionDef, debug: bool = False) -> Tuple[bool, int]:
-    """
-    Checks if a single function meets the 5 criteria for try-catch rewriting.
-    """
     if not isinstance(func.body, Seq):
         if debug:
             print(f"[{func.name}] Body is not a Seq node")
@@ -108,12 +104,7 @@ def check_function_criteria(func: FunctionDef, debug: bool = False) -> Tuple[boo
         print(f"[{func.name}] All criteria met successfully!")
     return True, 0
 
-
 def check_criteria(ast: CustomAST, debug: bool = False) -> Tuple[bool, int]:
-    """
-    Scans functions in the CustomAST. Returns (True, 0) if at least one function
-    qualifies and none of the targeted functions fail mid-structure.
-    """
     if not ast.root:
         return False, 1
 

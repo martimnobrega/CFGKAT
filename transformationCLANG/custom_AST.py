@@ -4,13 +4,6 @@ from typing import List, Optional, Tuple
 import clang.cindex
 from clang.cindex import CursorKind, Index, TranslationUnit
 
-for lib in ["/usr/lib/libclang.so", "/usr/lib/llvm-14/lib/libclang.so"]:
-    if os.path.exists(lib):
-        clang.cindex.Config.set_library_file(lib); break
-
-# ---------------------------------------------------------------------------
-# 1. Compact AST Nodes
-# ---------------------------------------------------------------------------
 @dataclass
 class ASTNode:
     def get_children(self) -> List["ASTNode"]:
@@ -23,16 +16,23 @@ class Seq(ASTNode):
 
 @dataclass
 class FunctionDef(ASTNode):
-    name: str; return_type: str; params: List[str] = field(default_factory=list); body: ASTNode = field(default_factory=Seq)
+    name: str; 
+    return_type: str; 
+    params: List[str] = field(default_factory=list); 
+    body: ASTNode = field(default_factory=Seq)
     def get_children(self): return [self.body]
 
 @dataclass
 class Action(ASTNode):
-    raw_code: str; kind_name: str = "ACTION"; line: int = 0
+    raw_code: str; 
+    kind_name: str = "ACTION"; 
+    line: int = 0
 
 @dataclass
 class Label(ASTNode):
-    name: str; body: ASTNode; line: int = 0
+    name: str; 
+    body: ASTNode; 
+    line: int = 0
     def get_children(self): return [self.body]
 
 @dataclass
@@ -48,37 +48,42 @@ class Throw(ASTNode): exception_expr: str; line: int = 0
 
 @dataclass
 class If(ASTNode):
-    guard: str; then_branch: ASTNode; else_branch: Optional[ASTNode] = None
+    guard: str; 
+    then_branch: ASTNode; 
+    else_branch: Optional[ASTNode] = None
     def get_children(self): return [self.then_branch] + ([self.else_branch] if self.else_branch else [])
 
 @dataclass
 class While(ASTNode):
-    guard: str; body: ASTNode
+    guard: str; 
+    body: ASTNode
     def get_children(self): return [self.body]
 
 @dataclass
 class SwitchCase(ASTNode):
-    value: Optional[str]; body: ASTNode
+    value: Optional[str]; 
+    body: ASTNode
     def get_children(self): return [self.body]
 
 @dataclass
 class Switch(ASTNode):
-    condition: str; cases: List[SwitchCase] = field(default_factory=list)
+    condition: str; 
+    cases: List[SwitchCase] = field(default_factory=list)
     def get_children(self): return self.cases
 
 @dataclass
 class CatchClause(ASTNode):
-    exception_type: str; var_name: Optional[str]; body: ASTNode
+    exception_type: str; 
+    var_name: Optional[str]; 
+    body: ASTNode
     def get_children(self): return [self.body]
 
 @dataclass
 class TryCatch(ASTNode):
-    try_body: ASTNode; catches: List[CatchClause] = field(default_factory=list)
+    try_body: ASTNode; 
+    catches: List[CatchClause] = field(default_factory=list)
     def get_children(self): return [self.try_body] + self.catches
 
-# ---------------------------------------------------------------------------
-# 2. Main CustomAST Class
-# ---------------------------------------------------------------------------
 class CustomAST:
     def __init__(self, root: Optional[ASTNode] = None):
         self.root = root
@@ -95,37 +100,36 @@ class CustomAST:
 
     @classmethod
     def _convert(cls, c) -> Optional[ASTNode]:
-        k, ch = c.kind, list(c.get_children())
-        t = lambda idx: cls._toks(ch[idx]) if len(ch) > idx else "true"
-        conv = lambda idx: cls._convert(ch[idx]) if len(ch) > idx else Seq()
+        kind, children = c.kind, list(c.get_children())
+        t = lambda idx: cls._toks(children[idx]) if len(children) > idx else "true"
+        conv = lambda idx: cls._convert(children[idx]) if len(children) > idx else Seq()
 
-        if k == CursorKind.FUNCTION_DECL:
-            params = [f"{p.type.spelling} {p.spelling}".strip() for p in ch if p.kind == CursorKind.PARM_DECL]
-            body = next((cls._convert(p) for p in ch if p.kind == CursorKind.COMPOUND_STMT), Seq())
+        if kind == CursorKind.FUNCTION_DECL:
+            params = [f"{p.type.spelling} {p.spelling}".strip() for p in children if p.kind == CursorKind.PARM_DECL]
+            body = next((cls._convert(p) for p in children if p.kind == CursorKind.COMPOUND_STMT), Seq())
             return FunctionDef(c.spelling, c.result_type.spelling, params, body)
-        if k == CursorKind.COMPOUND_STMT:
-            return Seq([s for s in (cls._convert(x) for x in ch) if s])
-        if k == CursorKind.IF_STMT:
-            return If(t(0), conv(1), cls._convert(ch[2]) if len(ch) > 2 else None)
-        if k == CursorKind.WHILE_STMT:
+        if kind == CursorKind.COMPOUND_STMT:
+            return Seq([s for s in (cls._convert(x) for x in children) if s])
+        if kind == CursorKind.IF_STMT:
+            return If(t(0), conv(1), cls._convert(children[2]) if len(children) > 2 else None)
+        if kind == CursorKind.WHILE_STMT:
             return While(t(0), conv(1))
-        if k == CursorKind.FOR_STMT:
-            body = cls._convert(ch[-1]) if ch else Seq()
-            init = cls._convert(ch[0]) if len(ch) > 1 and ch[0].kind in (CursorKind.DECL_STMT, CursorKind.BINARY_OPERATOR) else None
-            cond = t(1 if init else 0) if len(ch) > (2 if init else 1) else "true"
-            inc = cls._convert(ch[-2]) if len(ch) > 2 else None
+        if kind == CursorKind.FOR_STMT:
+            body = cls._convert(children[-1]) if children else Seq()
+            init = cls._convert(children[0]) if len(children) > 1 and children[0].kind in (CursorKind.DECL_STMT, CursorKind.BINARY_OPERATOR) else None
+            cond = t(1 if init else 0) if len(children) > (2 if init else 1) else "true"
+            inc = cls._convert(children[-2]) if len(children) > 2 else None
             loop = While(cond, Seq([body] + ([inc] if inc else [])))
             return Seq([init, loop]) if init else loop
-        if k == CursorKind.DO_STMT:
+        if kind == CursorKind.DO_STMT:
             b = conv(0); return Seq([b, While(t(1), b)])
-        if k == CursorKind.SWITCH_STMT:
+        if kind == CursorKind.SWITCH_STMT:
             cases = []
-            if len(ch) > 1:
+            if len(children) > 1:
                 current_val = None
                 current_stmts = []
 
                 def unwrap_case_labels(node):
-                    """Unwraps stacked cases like case 1: case 2:"""
                     labels = []
                     curr = node
                     while curr and curr.kind in (CursorKind.CASE_STMT, CursorKind.DEFAULT_STMT):
@@ -133,21 +137,19 @@ class CustomAST:
                         if curr.kind == CursorKind.CASE_STMT:
                             labels.append(cls._toks(c_kids[0]) if c_kids else "")
                             curr = c_kids[1] if len(c_kids) > 1 else None
-                        else:  # DEFAULT_STMT
+                        else:
                             labels.append(None)
                             curr = c_kids[0] if c_kids else None
                     return labels, curr
 
-                for s in ch[1].get_children():
+                for s in children[1].get_children():
                     if s.kind in (CursorKind.CASE_STMT, CursorKind.DEFAULT_STMT):
-                        # Flush the previous case group
                         if current_val is not None or current_stmts:
                             case_body = Seq(current_stmts) if len(current_stmts) > 1 else (current_stmts[0] if current_stmts else Seq())
                             cases.append(SwitchCase(current_val, case_body))
                             current_stmts = []
 
                         labels, first_stmt = unwrap_case_labels(s)
-                        # Preceding stacked labels share an empty body
                         for lbl in labels[:-1]:
                             cases.append(SwitchCase(lbl, Seq()))
                         current_val = labels[-1]
@@ -165,40 +167,23 @@ class CustomAST:
                     cases.append(SwitchCase(current_val, case_body))
 
             return Switch(t(0), cases)
-        if k == CursorKind.CXX_TRY_STMT:
-            catches = [CatchClause(x.type.spelling or "...", x.spelling or None, cls._convert(list(x.get_children())[-1]))
-                       for x in ch[1:] if x.kind == CursorKind.CXX_CATCH_STMT]
-            return TryCatch(conv(0), catches)
-        if k == CursorKind.CXX_THROW_EXPR: return Throw(t(0), c.location.line)
-        if k == CursorKind.GOTO_STMT: return Goto(ch[0].spelling if ch else "unknown", c.location.line)
-        if k == CursorKind.LABEL_STMT: return Label(c.spelling, conv(0), c.location.line)
-        if k == CursorKind.RETURN_STMT: return Return(t(0) if ch else None, c.location.line)
-        if k == CursorKind.BREAK_STMT: return Break(c.location.line)
-        if k == CursorKind.CONTINUE_STMT: return Continue(c.location.line)
+        if kind == CursorKind.GOTO_STMT: return Goto(children[0].spelling if children else "unknown", c.location.line)
+        if kind == CursorKind.LABEL_STMT: return Label(c.spelling, conv(0), c.location.line)
+        if kind == CursorKind.RETURN_STMT: return Return(t(0) if children else None, c.location.line)
+        if kind == CursorKind.BREAK_STMT: return Break(c.location.line)
+        if kind == CursorKind.CONTINUE_STMT: return Continue(c.location.line)
 
         raw = cls._toks(c).strip()
-        return Action(raw, k.name, c.location.line) if raw else None
+        return Action(raw, kind.name, c.location.line) if raw else None
 
     @classmethod
     def build_from_c(cls, filepath: str, clang_args: Optional[List[str]] = None) -> "CustomAST":
-        args = clang_args or (["-std=c++17"] if filepath.endswith((".cpp", ".cc")) else ["-std=gnu11"])
-        abs_p = os.path.abspath(filepath)
-        tu = Index.create().parse(abs_p, args=args, options=TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
+        args = clang_args or ["-std=gnu11"]
+        abs_path = os.path.abspath(filepath)
+        tu = Index.create().parse(abs_path, args=args)
         stmts = [cls._convert(c) for c in tu.cursor.get_children()
-                 if c.location.file and os.path.abspath(c.location.file.name) == abs_p and c.kind != CursorKind.INCLUSION_DIRECTIVE]
+                 if c.location.file and os.path.abspath(c.location.file.name) == abs_path and c.kind != CursorKind.INCLUSION_DIRECTIVE]
         return cls(Seq([s for s in stmts if s]))
-
-    # -----------------------------------------------------------------------
-    # 3. Traversal, Output & Blinding
-    # -----------------------------------------------------------------------
-    def print_tree(self):
-        def _walk(n, prefix="", is_last=True):
-            val = getattr(n, 'name', '') or getattr(n, 'raw_code', '') or getattr(n, 'guard', '') or getattr(n, 'target', '') or getattr(n, 'expr', '')
-            print(f"{prefix}{'└── ' if is_last else '├── '}{n.__class__.__name__}: {val}")
-            ch = n.get_children()
-            for i, c in enumerate(ch):
-                _walk(c, prefix + ("    " if is_last else "│   "), i == len(ch) - 1)
-        if self.root: _walk(self.root)
 
     def to_code(self, output_filepath: Optional[str] = None) -> str:
         def _emit(n: ASTNode, ind=0) -> str:
@@ -243,10 +228,10 @@ class CustomAST:
             while s.startswith("(") and s.endswith(")"):
                 d = 0
                 balanced = True
-                for ch in s[:-1]:
-                    if ch == "(":
+                for child in s[:-1]:
+                    if child == "(":
                         d += 1
-                    elif ch == ")":
+                    elif child == ")":
                         d -= 1
                     if d == 0:
                         balanced = False

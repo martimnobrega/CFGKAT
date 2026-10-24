@@ -5,7 +5,6 @@ from transformationCLANG.custom_AST import (
 )
 
 def find_next_goto(node: ASTNode, seen_gotos: Optional[Set[str]] = None) -> Optional[Goto]:
-    """Finds the first Goto node in depth-first order whose target hasn't been processed yet."""
     if isinstance(node, Goto):
         if seen_gotos is None or node.target not in seen_gotos:
             return node
@@ -17,9 +16,6 @@ def find_next_goto(node: ASTNode, seen_gotos: Optional[Set[str]] = None) -> Opti
 
 
 def add_tries_and_catches_func(func: FunctionDef):
-    """
-    Transforms matching forward gotos and labels inside func.body into nested TryCatch nodes.
-    """
     if not isinstance(func.body, Seq):
         return
 
@@ -116,10 +112,6 @@ def replace_gotos_with_throws(node: ASTNode) -> ASTNode:
 
 
 def transform(ast: CustomAST) -> CustomAST:
-    """
-    Step 1: Wraps qualifying goto-label segments in TryCatch nodes.
-    Step 2: Replaces all Goto nodes with Throw nodes.
-    """
     if not ast.root:
         return ast
 
