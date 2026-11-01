@@ -1,4 +1,5 @@
 import os, re, hashlib
+from typing import Optional, List, Tuple, Dict
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 import clang.cindex
@@ -177,13 +178,46 @@ class CustomAST:
         return Action(raw, kind.name, c.location.line) if raw else None
 
     @classmethod
-    def build_from_c(cls, filepath: str, clang_args: Optional[List[str]] = None) -> "CustomAST":
+    def build_from_c(cls, filepath: str, clang_args: Optional[List[str]] = None) -> Tuple[Optional["CustomAST"], Dict[str, bool]]:
         args = clang_args or ["-std=gnu11"]
         abs_path = os.path.abspath(filepath)
         tu = Index.create().parse(abs_path, args=args)
-        stmts = [cls._convert(c) for c in tu.cursor.get_children()
-                 if c.location.file and os.path.abspath(c.location.file.name) == abs_path and c.kind != CursorKind.INCLUSION_DIRECTIVE]
-        return cls(Seq([s for s in stmts if s]))
+
+        flags = {
+            "missing_headers": False,
+            "has_syntax_error": False,
+        }
+
+        for d in tu.diagnostics:
+            if d.severity >= clang.cindex.Diagnostic.Error:
+                # Preprocessor include failure (fatal error: '...' file not found)
+                if "file not found" in d.spelling:
+                    flags["missing_headers"] = True
+                else:
+                    # Broken C grammar, invalid tokens, unclosed braces, or corrupt macro expressions
+                    flags["has_syntax_error"] = True
+                    break
+
+        # Reject any file that has true grammar/syntax breakage
+        if flags["has_syntax_error"]:
+            return None, flags
+
+        valid_stmts = []
+        for c in tu.cursor.get_children():
+            if not c.location.file or os.path.abspath(c.location.file.name) != abs_path:
+                continue
+            if c.kind == CursorKind.INCLUSION_DIRECTIVE:
+                continue
+
+            try:
+                converted = cls._convert(c)
+                if converted:
+                    valid_stmts.append(converted)
+            except Exception:
+                flags["has_syntax_error"] = True
+                return None, flags
+
+        return cls(Seq(valid_stmts)), flags
 
     def to_code(self, output_filepath: Optional[str] = None) -> str:
         def _emit(n: ASTNode, ind=0) -> str:

@@ -8,7 +8,7 @@ from automata.CFGKAT import (
     Throw as CfgThrow, Continue as CfgContinue, Skip,
     BExp, PBoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode
 )
-from transformationCLANG.custom_AST import (
+from transformation.custom_AST import (
     CustomAST, ASTNode, Seq, FunctionDef, Action, Goto, Label, 
     Return, Break, Continue, If, While, Switch, SwitchCase, 
     Throw, TryCatch, CatchClause

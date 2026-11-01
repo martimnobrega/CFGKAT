@@ -1,20 +1,32 @@
-#include <stdio.h>
+#define IS_ERR(x) ((x) == 0)
+#define PTR_ERR(x) -1
 
-int compute_sum(int n, int threshold) {
-    int total = 0;
-    int i = 0;
+#define list_for_each(pos, head) \
+    for (pos = head; pos != 0; pos = pos->next)
 
-    for (i = 0; i < n; i++) {
-        if (i % 2 == 0) {
-            total += i * 2;
-        } else {
-            total += i;
-        }
+#define CLEANUP_AND_EXIT(err_code) do { \
+    cleanup_step_1(); \
+    cleanup_step_2(); \
+    ret = (err_code); \
+    goto out; \
+} while (0)
 
-        if (total > threshold) {
-            break;
-        }
+typedef struct Node {
+    struct Node *next;
+} Node;
+
+int process_data(Node *head) {
+    int ret = 0;
+    Node *curr;
+
+    if (IS_ERR(head)) {
+        CLEANUP_AND_EXIT(-22);
     }
 
-    return total;
+    list_for_each(curr, head) {
+        ret++;
+    }
+
+out:
+    return ret;
 }

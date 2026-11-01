@@ -2,7 +2,7 @@ import clang.cindex
 from clang.cindex import CursorKind, Index, TranslationUnit
 import os
 
-file = "/workspace/linux/drivers/amba/bus.c"
+file = "/workspace/examples/t.c"
 abs_path = os.path.abspath(file)
 index = Index.create()
 tu = index.parse(abs_path, args=["-std=gnu11"])
@@ -17,3 +17,5 @@ def print_ast(node, indent=0):
         print_ast(child, indent + 1)
 
 print_ast(tu.cursor)
+for diag in tu.diagnostics:
+    print(f"[{diag.severity}] {diag.spelling} at line {diag.location.line}, col {diag.location.column}")

@@ -480,33 +480,85 @@ def p_bools_of(exp: Any) -> Set[str]:
         return res.union(p_bools_of(exp.default))
     return set()
 
-def pprint(exp: Any) -> str:
-    if exp is None: return "skip"
-    if isinstance(exp, Test): return pprint_bexp(exp.bexp)
+def pprint(exp: Any, indent: int = 0) -> str:
+    p = "  " * indent
+    if exp is None:
+        return f"{p}None"
+
+    if isinstance(exp, Seq):
+        e1_str = pprint(exp.e1, indent + 1).lstrip()
+        e2_str = pprint(exp.e2, indent + 1).lstrip()
+        return f"{p}Seq(\n{p}  e1={e1_str},\n{p}  e2={e2_str}\n{p})"
+
+    if isinstance(exp, If):
+        cond_str = pprint_bexp(exp.cond)
+        e1_str = pprint(exp.e1, indent + 1).lstrip()
+        e2_str = pprint(exp.e2, indent + 1).lstrip() if exp.e2 is not None else "None"
+        return f"{p}If(\n{p}  cond={cond_str},\n{p}  e1={e1_str},\n{p}  e2={e2_str}\n{p})"
+
+    if isinstance(exp, Try):
+        body_str = pprint(exp.body, indent + 1).lstrip()
+        handler_str = pprint(exp.handler, indent + 1).lstrip()
+        return f"{p}Try(\n{p}  body={body_str},\n{p}  handler={handler_str}\n{p})"
+
+    if isinstance(exp, While):
+        cond_str = pprint_bexp(exp.cond)
+        body_str = pprint(exp.body, indent + 1).lstrip()
+        return f"{p}While(\n{p}  cond={cond_str},\n{p}  body={body_str}\n{p})"
+
+    if isinstance(exp, Switch):
+        lines = [f"{p}Switch("]
+        lines.append(f"{p}  cases=[")
+        for g, b in exp.cases:
+            b_str = pprint(b, indent + 2).lstrip()
+            lines.append(f"{p}    ({pprint_bexp(g)}, {b_str}),")
+        lines.append(f"{p}  ],")
+        def_str = pprint(exp.default, indent + 1).lstrip()
+        lines.append(f"{p}  default={def_str}")
+        lines.append(f"{p})")
+        return "\n".join(lines)
+
+    if isinstance(exp, Test):
+        return f"{p}Test({pprint_bexp(exp.bexp)})"
+
     if isinstance(exp, Action):
-        act_name = getattr(exp.pact, 'name', str(exp.pact))
-        clean_act = act_name[1:] if (act_name.startswith('p') or act_name.startswith('b')) else act_name
-        return f"pact({clean_act})" if clean_act != "0" else "0"
-    if isinstance(exp, Seq): return f"{pprint(exp.e1)}; {pprint(exp.e2)}"
-    if isinstance(exp, If): return f"if {pprint_bexp(exp.cond)} then {pprint(exp.e1)} else {pprint(exp.e2 if exp.e2 is not None else 'skip')} endif"
-    if isinstance(exp, While): return f"while {pprint_bexp(exp.cond)} do {pprint(exp.body)} endwhile"
-    if isinstance(exp, Try): return f"try {pprint(exp.body)} catch {pprint(exp.handler)} endtry"
-    elif isinstance(exp, Switch):
-        cases_str = " ".join([f"case {pprint_bexp(g)}: {pprint(b)}" for g, b in exp.cases])
-        def_str = f" default: {pprint(exp.default)}" if exp.default is not None else ""
-        return f"switch {{ {cases_str}{def_str} }}"
-    if isinstance(exp, Break): return "break"
-    if isinstance(exp, Return): return "return"
-    if isinstance(exp, Goto): return f"goto {exp.label}"
-    if isinstance(exp, Label): return f"label {exp.name}"
-    if isinstance(exp, Throw): return "throw"
-    return "unknown"
+        pact_val = getattr(exp.pact, "name", str(exp.pact))
+        return f"{p}Action(pact='{pact_val}')"
+
+    if isinstance(exp, Goto):
+        return f"{p}Goto(label='{exp.label}')"
+
+    if isinstance(exp, Label):
+        return f"{p}Label(name='{exp.name}')"
+
+    if isinstance(exp, Return):
+        return f"{p}Return()"
+
+    if isinstance(exp, Throw):
+        return f"{p}Throw()"
+
+    if isinstance(exp, Break):
+        return f"{p}Break()"
+
+    if isinstance(exp, Continue):
+        return f"{p}Continue()"
+
+    # Any custom AST or leaf fallback
+    cls_name = exp.__class__.__name__
+    return f"{p}{cls_name}()"
+
 
 def pprint_bexp(bexp: Any) -> str:
-    if isinstance(bexp, OneNode) or bexp == "1" or bexp is True: return "true"
-    if isinstance(bexp, ZeroNode) or bexp == "0" or bexp is False: return "false"
-    if isinstance(bexp, PBoolNode): return f"pbool({bexp.bexp})"
-    if isinstance(bexp, NotNode): return f"¬({pprint_bexp(bexp.eb)})"
-    if isinstance(bexp, AndNode): return f"{pprint_bexp(bexp.eb1)} ∧ {pprint_bexp(bexp.eb2)}"
-    if isinstance(bexp, OrNode): return f"{pprint_bexp(bexp.eb1)} ∨ {pprint_bexp(bexp.eb2)}"
+    if isinstance(bexp, OneNode) or bexp == "1" or bexp is True:
+        return "OneNode()"
+    if isinstance(bexp, ZeroNode) or bexp == "0" or bexp is False:
+        return "ZeroNode()"
+    if isinstance(bexp, PBoolNode):
+        return f"PBoolNode(bexp='{bexp.bexp}')"
+    if isinstance(bexp, NotNode):
+        return f"NotNode({pprint_bexp(bexp.eb)})"
+    if isinstance(bexp, AndNode):
+        return f"AndNode({pprint_bexp(bexp.eb1)}, {pprint_bexp(bexp.eb2)})"
+    if isinstance(bexp, OrNode):
+        return f"OrNode({pprint_bexp(bexp.eb1)}, {pprint_bexp(bexp.eb2)})"
     return str(bexp)
