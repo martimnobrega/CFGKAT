@@ -279,7 +279,6 @@ class AutomatonPStart:
     def to_gkat_automaton(self) -> GKATAutomaton:
         return self.to_mid_automaton().to_gkat_automaton()
 
-
 def resolve_break(p_state: PStateType) -> PStateType:
     return lambda: [(g, Acc() if isinstance(v, Brk) else v) for g, v in p_state()]
 
@@ -546,7 +545,6 @@ def pprint(exp: Any, indent: int = 0) -> str:
     # Any custom AST or leaf fallback
     cls_name = exp.__class__.__name__
     return f"{p}{cls_name}()"
-
 
 def pprint_bexp(bexp: Any) -> str:
     if isinstance(bexp, OneNode) or bexp == "1" or bexp is True:

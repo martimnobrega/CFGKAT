@@ -3,7 +3,7 @@ from typing import Optional, List, Tuple, Dict
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 import clang.cindex
-from clang.cindex import CursorKind, Index, TranslationUnit
+from clang.cindex import CursorKind, Index, TranslationUnit, CompilationDatabase
 
 @dataclass
 class ASTNode:
@@ -178,29 +178,47 @@ class CustomAST:
         return Action(raw, kind.name, c.location.line) if raw else None
 
     @classmethod
-    def build_from_c(cls, filepath: str, clang_args: Optional[List[str]] = None) -> Tuple[Optional["CustomAST"], Dict[str, bool]]:
-        args = clang_args or ["-std=gnu11"]
+    def build_from_c(
+        cls,
+        filepath: str,
+        compdb_dir: Optional[str] = None,
+        clang_args: Optional[List[str]] = None,
+    ) -> Tuple[Optional["CustomAST"], bool]:
         abs_path = os.path.abspath(filepath)
+        args = clang_args or ["-std=gnu11"]
+
+        if compdb_dir:
+            abs_db = os.path.abspath(compdb_dir)
+            try:
+                cmds = CompilationDatabase.fromDirectory(abs_db).getCompileCommands(abs_path)
+            except Exception:
+                cmds = None
+
+            if cmds:
+                cmd = cmds[0]
+                work_dir = cmd.directory
+                raw_args = list(cmd.arguments)[1:]
+
+                filtered = [f"-working-directory={work_dir}"]
+                skip_next = False
+                for arg in raw_args:
+                    if skip_next:
+                        skip_next = False
+                        continue
+                    if arg == "-c":
+                        continue
+                    if arg == "-o":
+                        skip_next = True
+                        continue
+                    if os.path.normpath(os.path.join(work_dir, arg)) == abs_path:
+                        continue
+                    filtered.append(arg)
+                args = filtered
+
         tu = Index.create().parse(abs_path, args=args)
 
-        flags = {
-            "missing_headers": False,
-            "has_syntax_error": False,
-        }
-
-        for d in tu.diagnostics:
-            if d.severity >= clang.cindex.Diagnostic.Error:
-                # Preprocessor include failure (fatal error: '...' file not found)
-                if "file not found" in d.spelling:
-                    flags["missing_headers"] = True
-                else:
-                    # Broken C grammar, invalid tokens, unclosed braces, or corrupt macro expressions
-                    flags["has_syntax_error"] = True
-                    break
-
-        # Reject any file that has true grammar/syntax breakage
-        if flags["has_syntax_error"]:
-            return None, flags
+        if any(d.severity in (clang.cindex.Diagnostic.Error, clang.cindex.Diagnostic.Fatal) for d in tu.diagnostics):
+            return None, True
 
         valid_stmts = []
         for c in tu.cursor.get_children():
@@ -214,10 +232,9 @@ class CustomAST:
                 if converted:
                     valid_stmts.append(converted)
             except Exception:
-                flags["has_syntax_error"] = True
-                return None, flags
+                return None, True
 
-        return cls(Seq(valid_stmts)), flags
+        return cls(Seq(valid_stmts)), False
 
     def to_code(self, output_filepath: Optional[str] = None) -> str:
         def _emit(n: ASTNode, ind=0) -> str:

@@ -4,7 +4,7 @@ import copy
 import time
 from dataclasses import dataclass
 from multiprocessing import Pool, cpu_count
-from typing import Dict, Any, List, Tuple, Callable
+from typing import Dict, Any, List, Tuple, Callable, Optional
 
 from automata.utils import compile_to_gkat, check_equiv
 from automata.parser import AstToCfgkatCompiler
@@ -20,7 +20,6 @@ class TransformationPass:
     name: str
     criteria: Callable[[Any], Tuple[bool, int]]
     transform: Callable[[Any], Any]
-
 
 def verify_function_node(func_node: FunctionDef, transform_fn: Callable) -> bool:
     compiler = AstToCfgkatCompiler()
@@ -39,16 +38,14 @@ def verify_function_node(func_node: FunctionDef, transform_fn: Callable) -> bool
 
     return check_equiv(gkat_aut1, gkat_aut2)
 
-
-def process_single_file(args: Tuple[str, TransformationPass]) -> Dict[str, Any]:
-    filepath, t_pass = args
+def process_single_file(args: Tuple[str, TransformationPass, Optional[str]]) -> Dict[str, Any]:
+    filepath, t_pass, compdb_dir = args
     filename = os.path.basename(filepath)
     file_bytes = os.path.getsize(filepath) if os.path.exists(filepath) else 0
 
     res = {
         "file": filename,
         "file_bytes": file_bytes,
-        "missing_headers": False,
         "parse_error": False,
         "tot_funcs": 0,
         "criteria_fails": {},
@@ -58,9 +55,8 @@ def process_single_file(args: Tuple[str, TransformationPass]) -> Dict[str, Any]:
     }
 
     try:
-        ast, flags = CustomAST.build_from_c(filepath)
-        res["missing_headers"] = flags["missing_headers"]
-        res["parse_error"] = flags["has_syntax_error"]
+        ast, parse_error = CustomAST.build_from_c(filepath, compdb_dir=compdb_dir)
+        res["parse_error"] = parse_error
     except Exception as e:
         res["parse_error"] = True
         res["verification_errors"].append((f"{filename}:file_parse", str(e)))
@@ -102,7 +98,7 @@ def process_single_file(args: Tuple[str, TransformationPass]) -> Dict[str, Any]:
 
     return res
 
-def run(folder: str, t_pass: TransformationPass):
+def run(folder: str, t_pass: TransformationPass, compdb_dir: Optional[str] = None):
     if not os.path.isdir(folder):
         print(f"Error: Directory '{folder}' does not exist.")
         sys.exit(1)
@@ -125,29 +121,22 @@ def run(folder: str, t_pass: TransformationPass):
 
     last_log_time = start_time
     last_log_cands = 0
+    window_bytes = 0
 
     tot_functions = 0
     clean_candidates = 0
     criteria_fails = {}
     file_parse_errors = 0
-    files_missing_headers = 0  # <--- Added
     equiv_count = 0
     inequiv_count = 0
     pipeline_errors = 0
 
-    worker_args = [(f, t_pass) for f in c_files]
-
-    last_log_time = start_time
-    last_log_cands = 0
-    window_bytes = 0
+    worker_args = [(f, t_pass, compdb_dir) for f in c_files]
 
     with Pool(processes=num_workers, maxtasksperchild=100) as pool:
         for idx, res in enumerate(pool.imap_unordered(process_single_file, worker_args, chunksize=10), 1):
             if res["parse_error"]:
                 file_parse_errors += 1
-
-            if res.get("missing_headers", False):  # <--- Added
-                files_missing_headers += 1
 
             tot_functions += res["tot_funcs"]
             window_bytes += res.get("file_bytes", 0)
@@ -167,7 +156,6 @@ def run(folder: str, t_pass: TransformationPass):
                 now = time.time()
                 pct = (idx / total_files) * 100
 
-                # Window metrics for the 50 files
                 win_time = now - last_log_time
                 win_cands = clean_candidates - last_log_cands
                 win_files = idx - (idx - (50 if idx % 50 == 0 else (idx % 50)))
@@ -193,8 +181,7 @@ def run(folder: str, t_pass: TransformationPass):
     print(f"Source files scanned:                 {total_files}")
     parsed_files = total_files - file_parse_errors
     print(f"Files successfully parsed:            {parsed_files} ({(parsed_files / total_files * 100) if total_files else 0:.1f}%)")
-    print(f"Files with missing headers:           {files_missing_headers} ({(files_missing_headers / total_files * 100) if total_files else 0:.1f}%)")
-    print(f"Files rejected for syntax errors:     {file_parse_errors} ({(file_parse_errors / total_files * 100) if total_files else 0:.1f}%)")
+    print(f"Files with parse errors:              {file_parse_errors} ({(file_parse_errors / total_files * 100) if total_files else 0:.1f}%)")
     print(f"Total function definitions found:     {tot_functions}")
     print("-" * 65)
     print("FILTERING BREAKDOWN")
@@ -213,10 +200,6 @@ def run(folder: str, t_pass: TransformationPass):
     print(f"Transformation / Solver Errors:       {pipeline_errors}")
     print("-" * 65)
     print(f"Total Execution Time:                 {total_time:.2f} s")
-    if clean_candidates > 0:
-        print(
-            f"Average Time per Valid Function:      {(total_time / clean_candidates) * 1000:.2f} ms"
-        )
     print("=" * 65)
 
 def default_goto_criteria(fn):
@@ -230,7 +213,8 @@ DEFAULT_GOTO_PASS = TransformationPass(
 
 if __name__ == "__main__":
     if len(sys.argv) >= 2:
-        target_folder = sys.argv[1]
-        run(target_folder, DEFAULT_GOTO_PASS)
+        target_folder = os.path.abspath(sys.argv[1])
+        compdb_dir = os.path.abspath(sys.argv[2]) if len(sys.argv) >= 3 else None
+        run(target_folder, DEFAULT_GOTO_PASS, compdb_dir=compdb_dir)
     else:
-        print("Usage: python runner.py <folder_path>")
+        print("Usage: python test_transformation.py <folder_path> [compdb_dir]")

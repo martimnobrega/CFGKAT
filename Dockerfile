@@ -3,15 +3,23 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
-# 1. Install LLVM/Clang 14, development libraries, and toolchain essentials
+# 1. Install LLVM/Clang 14, development libraries, and kernel build essentials
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-14 \
-    libclang-14-dev \
+    lld-14 \
     llvm-14 \
     llvm-14-dev \
+    libclang-14-dev \
     bear \
     cmake \
     build-essential \
+    bison \
+    flex \
+    libelf-dev \
+    libssl-dev \
+    libncurses-dev \
+    bc \
+    rsync \
     git \
     python3 \
     python3-pip \
@@ -22,17 +30,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 2. Configure default clang / clang++ alternatives
+# 2. Configure default clang / LLVM toolchain alternatives and binary symlinks
 RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100 && \
     update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-14 100 && \
+    update-alternatives --install /usr/bin/lld lld /usr/bin/lld-14 100 && \
+    update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-14 100 && \
     update-alternatives --install /usr/bin/cc cc /usr/bin/clang 100 && \
-    update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++ 100
+    update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++ 100 && \
+    for tool in llvm-nm llvm-ar llvm-as llvm-objcopy llvm-strip llvm-readelf; do \
+        ln -sf "/usr/bin/${tool}-14" "/usr/bin/${tool}"; \
+    done
 
-# 3. Robust libclang.so linking across potential multiarch / LLVM locations
-RUN for path in \
+# 3. Robust libclang.so linking across x86_64, aarch64, and LLVM internal directories
+RUN ARCH="$(uname -m)" && \
+    for path in \
         /usr/lib/llvm-14/lib/libclang.so.1 \
         /usr/lib/llvm-14/lib/libclang-14.so.1 \
-        /usr/lib/x86_64-linux-gnu/libclang-14.so.1; do \
+        "/usr/lib/${ARCH}-linux-gnu/libclang-14.so.1"; do \
         if [ -f "$path" ]; then \
             ln -sf "$path" /usr/lib/libclang.so && \
             ln -sf "$path" /usr/lib/libclang-14.so && break; \
@@ -40,7 +54,6 @@ RUN for path in \
     done && ldconfig
 
 # 4. Core Python dependencies pinned for compatibility
-# Installing clang python bindings matching LLVM 14, and z3-solver for CF-GKAT equivalence checking
 RUN pip3 install --no-cache-dir --upgrade pip && \
     pip3 install --no-cache-dir \
         "clang==14.*" \
