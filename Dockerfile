@@ -86,9 +86,7 @@ RUN ./configure CC=clang && \
 
 # 6c. Linux Kernel (VFS layer)
 WORKDIR /workspace/linux
-RUN make LLVM=1 CC=clang defconfig && \
-    make LLVM=1 CC=clang olddefconfig && \
-    make LLVM=1 CC=clang -j$(nproc) fs/ && \
+RUN make LLVM=1 CC=clang -j$(nproc) fs/ && \
     ./scripts/clang-tools/gen_compile_commands.py
 
 # 7. Add turnkey verification runner script
