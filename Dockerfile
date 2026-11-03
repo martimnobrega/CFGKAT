@@ -3,7 +3,7 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
-# 1. Install LLVM/Clang 14, development libraries, and kernel build essentials
+# 1. Install LLVM/Clang 14, development libraries, tcl, and build essentials
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-14 \
     lld-14 \
@@ -13,6 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bear \
     cmake \
     build-essential \
+    pkg-config \
+    tcl \
+    tcl-dev \
     bison \
     flex \
     libelf-dev \
@@ -64,7 +67,6 @@ WORKDIR /workspace
 
 # 5. Clone pinned benchmark codebases into the workspace
 RUN git clone --depth 1 --branch v6.1 https://github.com/torvalds/linux.git /workspace/linux && \
-    git clone --depth 1 --branch 7.2.4 https://github.com/redis/redis.git /workspace/redis && \
     git clone --depth 1 --branch curl-8_5_0 https://github.com/curl/curl.git /workspace/curl && \
     git clone --depth 1 --branch version-3.45.1 https://github.com/sqlite/sqlite.git /workspace/sqlite
 
