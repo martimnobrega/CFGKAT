@@ -96,13 +96,13 @@ WORKDIR /workspace
 RUN printf '#!/usr/bin/env bash\n\
 set -e\n\
 echo "=== [1/3] Running cURL Verification ==="\n\
-python3 src/test_transformation.py /workspace/curl/lib /workspace/curl/build\n\
+python3 test_transformation.py /workspace/curl/lib /workspace/curl/build\n\
 \n\
 echo "=== [2/3] Running SQLite Verification ==="\n\
-python3 src/test_transformation.py /workspace/sqlite/src /workspace/sqlite\n\
+python3 test_transformation.py /workspace/sqlite/src /workspace/sqlite\n\
 \n\
 echo "=== [3/3] Running Linux VFS Verification ==="\n\
-python3 src/test_transformation.py /workspace/linux/fs /workspace/linux\n\
+python3 test_transformation.py /workspace/linux/fs /workspace/linux\n\
 \n\
 echo "=== All CAV Artifact Benchmarks Completed Successfully ==="\n' > /workspace/run_all_benchmarks.sh && \
     chmod +x /workspace/run_all_benchmarks.sh
