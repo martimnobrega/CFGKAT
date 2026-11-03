@@ -70,6 +70,8 @@ RUN git clone --depth 1 --branch v6.1 https://github.com/torvalds/linux.git /wor
     git clone --depth 1 --branch curl-8_5_0 https://github.com/curl/curl.git /workspace/curl && \
     git clone --depth 1 --branch version-3.45.1 https://github.com/sqlite/sqlite.git /workspace/sqlite
 
+COPY . /workspace/
+
 # 6. Pre-build benchmarks and generate compile_commands.json
 
 # 6a. cURL
