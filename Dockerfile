@@ -70,6 +70,41 @@ RUN git clone --depth 1 --branch v6.1 https://github.com/torvalds/linux.git /wor
     git clone --depth 1 --branch curl-8_5_0 https://github.com/curl/curl.git /workspace/curl && \
     git clone --depth 1 --branch version-3.45.1 https://github.com/sqlite/sqlite.git /workspace/sqlite
 
+# 6. Pre-build benchmarks and generate compile_commands.json
+
+# 6a. cURL
+WORKDIR /workspace/curl
+RUN cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER=clang && \
+    cmake --build build -j$(nproc)
+
+# 6b. SQLite
+WORKDIR /workspace/sqlite
+RUN ./configure CC=clang && \
+    bear -- make -j$(nproc)
+
+# 6c. Linux Kernel (VFS layer)
+WORKDIR /workspace/linux
+RUN make LLVM=1 CC=clang defconfig && \
+    make LLVM=1 CC=clang olddefconfig && \
+    make LLVM=1 CC=clang -j$(nproc) fs/ && \
+    ./scripts/clang-tools/gen_compile_commands.py
+
+# 7. Add turnkey verification runner script
+WORKDIR /workspace
+RUN printf '#!/usr/bin/env bash\n\
+set -e\n\
+echo "=== [1/3] Running cURL Verification ==="\n\
+python3 src/test_transformation.py /workspace/curl/lib /workspace/curl/build\n\
+\n\
+echo "=== [2/3] Running SQLite Verification ==="\n\
+python3 src/test_transformation.py /workspace/sqlite/src /workspace/sqlite\n\
+\n\
+echo "=== [3/3] Running Linux VFS Verification ==="\n\
+python3 src/test_transformation.py /workspace/linux/fs /workspace/linux\n\
+\n\
+echo "=== All CAV Artifact Benchmarks Completed Successfully ==="\n' > /workspace/run_all_benchmarks.sh && \
+    chmod +x /workspace/run_all_benchmarks.sh
+
 # Expose Streamlit's default port
 EXPOSE 8501
 
