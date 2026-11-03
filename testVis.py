@@ -189,7 +189,7 @@ with col_right:
             if not func_temp:
                 st.error("No valid function found in Program A to transform.")
             else:
-                passed, crit_code = check_function_criteria(func_temp, debug=False)
+                passed, crit_code = check_function_criteria(func_temp)
                 if not passed:
                     st.error(f"Cannot transform: Program A fails criterion C{crit_code}.")
                 else:

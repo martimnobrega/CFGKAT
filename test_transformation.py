@@ -4,7 +4,7 @@ import copy
 import time
 from dataclasses import dataclass
 from multiprocessing import Pool, cpu_count
-from typing import Dict, Any, List, Tuple, Callable, Optional
+from typing import Dict, Any, Tuple, Callable, Optional
 
 from automata.utils import compile_to_gkat, check_equiv
 from automata.parser import AstToCfgkatCompiler
@@ -13,7 +13,6 @@ from transformation.criteria import check_function_criteria
 from transformation.transform import transform
 
 sys.setrecursionlimit(10000)
-
 
 @dataclass(frozen=True)
 class TransformationPass:
@@ -202,12 +201,9 @@ def run(folder: str, t_pass: TransformationPass, compdb_dir: Optional[str] = Non
     print(f"Total Execution Time:                 {total_time:.2f} s")
     print("=" * 65)
 
-def default_goto_criteria(fn):
-    return check_function_criteria(fn, debug=False)
-
 DEFAULT_GOTO_PASS = TransformationPass(
     name="GotoToTryCatch",
-    criteria=default_goto_criteria,
+    criteria=check_function_criteria,
     transform=transform,
 )
 

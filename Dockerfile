@@ -54,12 +54,21 @@ RUN ARCH="$(uname -m)" && \
     done && ldconfig
 
 # 4. Core Python dependencies pinned for compatibility
-RUN pip3 install --no-cache-dir --upgrade pip && \
-    pip3 install --no-cache-dir \
+RUN pip3 install --no-cache-dir \
         "clang==14.*" \
-        "z3-solver>=4.12.0" \
-        typing_extensions
+        "z3-solver==4.12.2.0" \
+        typing_extensions \
+        streamlit
 
 WORKDIR /workspace
+
+# 5. Clone pinned benchmark codebases into the workspace
+RUN git clone --depth 1 --branch v6.1 https://github.com/torvalds/linux.git /workspace/linux && \
+    git clone --depth 1 --branch 7.2.4 https://github.com/redis/redis.git /workspace/redis && \
+    git clone --depth 1 --branch curl-8_5_0 https://github.com/curl/curl.git /workspace/curl && \
+    git clone --depth 1 --branch version-3.45.1 https://github.com/sqlite/sqlite.git /workspace/sqlite
+
+# Expose Streamlit's default port
+EXPOSE 8501
 
 CMD ["/bin/bash"]
