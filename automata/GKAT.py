@@ -107,32 +107,36 @@ def check_res(s1: int, a1: GKATAutomaton, s2: int, a2: GKATAutomaton, z3_vars: D
     paths2 = a2.trans_map.get(s2, [])
     
     to_check: List[Tuple[int, int]] = []
+    solver = Solver()
     
     for g1, res1 in paths1:
+        z3_g1 = convert_to_z3(g1, z3_vars)
         for g2, res2 in paths2:
-            solver = Solver()
-            z3_g1 = convert_to_z3(g1, z3_vars)
             z3_g2 = convert_to_z3(g2, z3_vars)
-            solver.add(And(z3_g1, z3_g2))
-            
-            if solver.check() == sat:
+
+            solver.push()
+            solver.add(z3_g1, z3_g2)
+            is_sat = (solver.check() == sat)
+            solver.pop()
+
+            if is_sat:
                 if isinstance(res1, Accept) and isinstance(res2, Accept):
                     continue
                 elif isinstance(res1, To) and isinstance(res2, To):
                     if res1.pact == res2.pact:
-                        if (res1.state, res2.state) not in to_check:
-                            to_check.append((res1.state, res2.state))
+                        pair = (res1.state, res2.state)
+                        if pair not in to_check:
+                            to_check.append(pair)
                     else:
                         return None
                 else:
                     return None
 
-    solver = Solver()
     z3_paths1 = Or([convert_to_z3(g, z3_vars) for g, _ in paths1]) if paths1 else False
     z3_paths2 = Or([convert_to_z3(g, z3_vars) for g, _ in paths2]) if paths2 else False
     
-    solver.add(Or(And(z3_paths1, Not(z3_paths2)), And(z3_paths2, Not(z3_paths1))))
-    if solver.check() == sat:
+    mismatch_formula = Or(And(z3_paths1, Not(z3_paths2)), And(z3_paths2, Not(z3_paths1)))
+    if solver.check(mismatch_formula) == sat:
         return None
         
     return to_check
