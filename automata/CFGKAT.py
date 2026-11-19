@@ -546,6 +546,24 @@ def pprint(exp: Any, indent: int = 0) -> str:
     cls_name = exp.__class__.__name__
     return f"{p}{cls_name}()"
 
+def number_of_nodes(exp: Any) -> int:
+    if exp is None:
+        return 0
+    if isinstance(exp, Seq):
+        return number_of_nodes(exp.e1) + number_of_nodes(exp.e2)
+    if isinstance(exp, If):
+        return 1 + number_of_nodes(exp.cond) + number_of_nodes(exp.e1) + number_of_nodes(exp.e2)
+    if isinstance(exp, While):
+        return 1 + number_of_nodes(exp.cond) + number_of_nodes(exp.body)
+    if isinstance(exp, Try):
+        return number_of_nodes(exp.body) + number_of_nodes(exp.handler)
+    if isinstance(exp, Switch):
+        total = 0
+        for guard, body in exp.cases:
+            total += number_of_nodes(guard) + number_of_nodes(body)
+        return total + number_of_nodes(exp.default)
+    return 1
+
 def pprint_bexp(bexp: Any) -> str:
     if isinstance(bexp, OneNode) or bexp == "1" or bexp is True:
         return "OneNode()"

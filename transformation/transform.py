@@ -1,7 +1,7 @@
 from typing import Optional, Set
 from transformation.custom_AST import (
     CustomAST, ASTNode, FunctionDef, Seq, Goto, Label, 
-    TryCatch, CatchClause, Throw
+    TryCatch, CatchClause, Throw, Action
 )
 
 def find_next_goto(node: ASTNode, seen_gotos: Optional[Set[str]] = None) -> Optional[Goto]:
@@ -52,7 +52,9 @@ def add_tries_and_catches_func(func: FunctionDef):
 
         # 3. Build the try block: statements from idx_left to idx_right + ghost throw
         try_stmts = list(active_seq.statements[idx_left:idx_right])
-        try_stmts.append(Throw(exception_expr="", line=0))
+        # Mutation: add a random action here
+        #try_stmts.append(Action(raw_code="action()"))
+        try_stmts.append(Throw(exception_expr=""))
         try_body = Seq(statements=try_stmts)
 
         # 4. Build the catch block: body of the label + subsequent statements in active_seq
@@ -91,9 +93,8 @@ def _all_gotos(node: ASTNode):
 
 
 def replace_gotos_with_throws(node: ASTNode) -> ASTNode:
-    """Recursively converts all Goto nodes into Throw nodes across any AST construct."""
     if isinstance(node, Goto):
-        return Throw(exception_expr="", line=getattr(node, "line", 0))
+        return Throw(exception_expr="")
 
     # Recursively traverse all fields and lists on the node
     for attr, val in list(node.__dict__.items()):

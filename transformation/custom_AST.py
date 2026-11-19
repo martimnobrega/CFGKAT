@@ -3,7 +3,41 @@ from typing import Optional, List, Tuple, Dict
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 import clang.cindex
-from clang.cindex import CursorKind, Index, TranslationUnit, CompilationDatabase
+import ctypes
+from clang.cindex import CursorKind, Index, TranslationUnit, CompilationDatabase, conf, Cursor
+
+conf.lib.clang_Cursor_Evaluate.argtypes = [Cursor]
+conf.lib.clang_Cursor_Evaluate.restype = ctypes.c_void_p
+conf.lib.clang_EvalResult_getKind.argtypes = [ctypes.c_void_p]
+conf.lib.clang_EvalResult_getKind.restype = ctypes.c_int
+conf.lib.clang_EvalResult_getAsInt.argtypes = [ctypes.c_void_p]
+conf.lib.clang_EvalResult_getAsInt.restype = ctypes.c_longlong
+conf.lib.clang_EvalResult_getAsStr.argtypes = [ctypes.c_void_p]
+conf.lib.clang_EvalResult_getAsStr.restype = ctypes.c_char_p
+conf.lib.clang_EvalResult_dispose.argtypes = [ctypes.c_void_p]
+
+def _eval_expr(node) -> str:
+    if node.kind == CursorKind.CALL_EXPR:
+        kids = [_eval_expr(c) for c in node.get_children()]
+        return f"{kids[0]}({', '.join(filter(None, kids[1:]))})" if kids else node.spelling
+    if node.spelling:
+        return node.spelling
+    res = conf.lib.clang_Cursor_Evaluate(node)
+    if res:
+        k = conf.lib.clang_EvalResult_getKind(res)
+        if k == 1:    # CXEval_Int (covers int, bool, char, enum, sizeof)
+            val = str(conf.lib.clang_EvalResult_getAsInt(res))
+        elif k == 2:  # CXEval_Float
+            val = str(conf.lib.clang_EvalResult_getAsDouble(res))
+        elif k == 4:  # CXEval_StrLiteral
+            raw = conf.lib.clang_EvalResult_getAsStr(res)
+            val = f'"{raw.decode("utf-8", errors="replace")}"' if raw else '""'
+        else:
+            val = ""
+        conf.lib.clang_EvalResult_dispose(res)
+        if val:
+            return val
+    return " ".join(filter(None, (_eval_expr(c) for c in node.get_children())))
 
 @dataclass
 class ASTNode:
@@ -26,26 +60,26 @@ class FunctionDef(ASTNode):
 @dataclass
 class Action(ASTNode):
     raw_code: str; 
-    kind_name: str = "ACTION"; 
-    line: int = 0
+    kind_name: str = "ACTION"
 
 @dataclass
 class Label(ASTNode):
     name: str; 
     body: ASTNode; 
-    line: int = 0
     def get_children(self): return [self.body]
 
 @dataclass
-class Goto(ASTNode): target: str; line: int = 0
+class Goto(ASTNode): target: str
 @dataclass
-class Return(ASTNode): expr: Optional[str] = None; line: int = 0
+class Return(ASTNode): expr: Optional[str] = None
 @dataclass
-class Break(ASTNode): line: int = 0
+class Break(ASTNode): pass
+
 @dataclass
-class Continue(ASTNode): line: int = 0
+class Continue(ASTNode): pass
+
 @dataclass
-class Throw(ASTNode): exception_expr: str; line: int = 0
+class Throw(ASTNode): exception_expr: str
 
 @dataclass
 class If(ASTNode):
@@ -89,93 +123,67 @@ class CustomAST:
     def __init__(self, root: Optional[ASTNode] = None):
         self.root = root
 
-    @staticmethod
-    def _toks(cursor) -> str:
+    @classmethod
+    def _toks(cls, cursor) -> str:
         toks = [t.spelling for t in cursor.get_tokens()]
-        if not toks: return cursor.spelling or cursor.displayname or ""
-        s = " ".join(toks)
-        s = re.sub(r'\s+([,;:\)\]])', r'\1', s)
-        s = re.sub(r'([\(\[])\s+', r'\1', s)
-        s = re.sub(r'<\s*([a-zA-Z0-9_\.]+)\s*>', r'<\1>', s)
-        return re.sub(r'\s*(\+\+|--)\s*', r'\1', s)
+        if toks:
+            s = " ".join(toks)
+            s = re.sub(r'\s+([,;:\)\]])', r'\1', s)
+            s = re.sub(r'([\(\[])\s+', r'\1', s)
+            s = re.sub(r'<\s*([a-zA-Z0-9_\.]+)\s*>', r'<\1>', s)
+            return re.sub(r'\s*(\+\+|--)\s*', r'\1', s)
+        return _eval_expr(cursor)
 
     @classmethod
-    def _convert(cls, c) -> Optional[ASTNode]:
+    def _convert(cls, c, expand_macros) -> Optional[ASTNode]:
         kind, children = c.kind, list(c.get_children())
         t = lambda idx: cls._toks(children[idx]) if len(children) > idx else "true"
-        conv = lambda idx: cls._convert(children[idx]) if len(children) > idx else Seq()
+        conv = lambda idx: cls._convert(children[idx], expand_macros) if len(children) > idx else Seq()
 
+        def is_from_macro(node) -> bool:
+            return not node.location.file or not any(True for _ in node.get_tokens())
+
+        if not expand_macros and is_from_macro(c):
+            return Action("Macro()", "MACRO")
+        if kind == CursorKind.StmtExpr:
+            return conv(0)
         if kind == CursorKind.FUNCTION_DECL:
             params = [f"{p.type.spelling} {p.spelling}".strip() for p in children if p.kind == CursorKind.PARM_DECL]
-            body = next((cls._convert(p) for p in children if p.kind == CursorKind.COMPOUND_STMT), Seq())
+            body = next((cls._convert(p, expand_macros) for p in children if p.kind == CursorKind.COMPOUND_STMT), Seq())
             return FunctionDef(c.spelling, c.result_type.spelling, params, body)
         if kind == CursorKind.COMPOUND_STMT:
-            return Seq([s for s in (cls._convert(x) for x in children) if s])
+            return Seq([s for s in (cls._convert(x, expand_macros) for x in children) if s])
         if kind == CursorKind.IF_STMT:
-            return If(t(0), conv(1), cls._convert(children[2]) if len(children) > 2 else None)
+            return If(t(0), conv(1), cls._convert(children[2], expand_macros) if len(children) > 2 else None)
         if kind == CursorKind.WHILE_STMT:
             return While(t(0), conv(1))
         if kind == CursorKind.FOR_STMT:
-            body = cls._convert(children[-1]) if children else Seq()
-            init = cls._convert(children[0]) if len(children) > 1 and children[0].kind in (CursorKind.DECL_STMT, CursorKind.BINARY_OPERATOR) else None
+            body = cls._convert(children[-1], expand_macros) if children else Seq()
+            init = cls._convert(children[0], expand_macros) if len(children) > 1 and children[0].kind in (CursorKind.DECL_STMT, CursorKind.BINARY_OPERATOR) else None
             cond = t(1 if init else 0) if len(children) > (2 if init else 1) else "true"
-            inc = cls._convert(children[-2]) if len(children) > 2 else None
+            inc = cls._convert(children[-2], expand_macros) if len(children) > 2 else None
             loop = While(cond, Seq([body] + ([inc] if inc else [])))
             return Seq([init, loop]) if init else loop
         if kind == CursorKind.DO_STMT:
             b = conv(0); return Seq([b, While(t(1), b)])
         if kind == CursorKind.SWITCH_STMT:
             cases = []
-            if len(children) > 1:
-                current_val = None
-                current_stmts = []
-
-                def unwrap_case_labels(node):
-                    labels = []
-                    curr = node
-                    while curr and curr.kind in (CursorKind.CASE_STMT, CursorKind.DEFAULT_STMT):
-                        c_kids = list(curr.get_children())
-                        if curr.kind == CursorKind.CASE_STMT:
-                            labels.append(cls._toks(c_kids[0]) if c_kids else "")
-                            curr = c_kids[1] if len(c_kids) > 1 else None
-                        else:
-                            labels.append(None)
-                            curr = c_kids[0] if c_kids else None
-                    return labels, curr
-
-                for s in children[1].get_children():
-                    if s.kind in (CursorKind.CASE_STMT, CursorKind.DEFAULT_STMT):
-                        if current_val is not None or current_stmts:
-                            case_body = Seq(current_stmts) if len(current_stmts) > 1 else (current_stmts[0] if current_stmts else Seq())
-                            cases.append(SwitchCase(current_val, case_body))
-                            current_stmts = []
-
-                        labels, first_stmt = unwrap_case_labels(s)
-                        for lbl in labels[:-1]:
-                            cases.append(SwitchCase(lbl, Seq()))
-                        current_val = labels[-1]
-                        if first_stmt:
-                            conv_first = cls._convert(first_stmt)
-                            if conv_first:
-                                current_stmts.append(conv_first)
-                    else:
-                        conv_s = cls._convert(s)
-                        if conv_s:
-                            current_stmts.append(conv_s)
-
-                if current_val is not None or current_stmts:
-                    case_body = Seq(current_stmts) if len(current_stmts) > 1 else (current_stmts[0] if current_stmts else Seq())
-                    cases.append(SwitchCase(current_val, case_body))
-
+            for s in (children[1].get_children() if len(children) > 1 else []):
+                while s and s.kind in (CursorKind.CASE_STMT, CursorKind.DEFAULT_STMT):
+                    kids = list(s.get_children())
+                    is_case = s.kind == CursorKind.CASE_STMT
+                    cases.append(SwitchCase(cls._toks(kids[0]) if is_case and kids else None, Seq([])))
+                    s = kids[1 if is_case else 0] if len(kids) > (1 if is_case else 0) else None
+                if s and cases and (stmt := cls._convert(s, expand_macros)):
+                    cases[-1].body.statements.append(stmt)
             return Switch(t(0), cases)
-        if kind == CursorKind.GOTO_STMT: return Goto(children[0].spelling if children else "unknown", c.location.line)
-        if kind == CursorKind.LABEL_STMT: return Label(c.spelling, conv(0), c.location.line)
-        if kind == CursorKind.RETURN_STMT: return Return(t(0) if children else None, c.location.line)
-        if kind == CursorKind.BREAK_STMT: return Break(c.location.line)
-        if kind == CursorKind.CONTINUE_STMT: return Continue(c.location.line)
-
+        if kind == CursorKind.GOTO_STMT: return Goto(children[0].spelling if children else "unknown")
+        if kind == CursorKind.LABEL_STMT: return Label(c.spelling, conv(0))
+        if kind == CursorKind.RETURN_STMT: return Return(t(0) if children else None)
+        if kind == CursorKind.BREAK_STMT: return Break()
+        if kind == CursorKind.CONTINUE_STMT: return Continue()
         raw = cls._toks(c).strip()
-        return Action(raw, kind.name, c.location.line) if raw else None
+        return Action(raw, kind.name) if raw else None
 
     @classmethod
     def build_from_c(
@@ -183,6 +191,7 @@ class CustomAST:
         filepath: str,
         compdb_dir: Optional[str] = None,
         clang_args: Optional[List[str]] = None,
+        expand_macros: bool = False
     ) -> Tuple[Optional["CustomAST"], bool]:
         abs_path = os.path.abspath(filepath)
         args = clang_args or ["-std=gnu11"]
@@ -194,26 +203,28 @@ class CustomAST:
             except Exception:
                 cmds = None
 
-            if cmds:
-                cmd = cmds[0]
-                work_dir = cmd.directory
-                raw_args = list(cmd.arguments)[1:]
+            if not cmds:
+                return None, True
 
-                filtered = [f"-working-directory={work_dir}"]
-                skip_next = False
-                for arg in raw_args:
-                    if skip_next:
-                        skip_next = False
-                        continue
-                    if arg == "-c":
-                        continue
-                    if arg == "-o":
-                        skip_next = True
-                        continue
-                    if os.path.normpath(os.path.join(work_dir, arg)) == abs_path:
-                        continue
-                    filtered.append(arg)
-                args = filtered
+            cmd = cmds[0]
+            work_dir = cmd.directory
+            raw_args = list(cmd.arguments)[1:]
+
+            filtered = [f"-working-directory={work_dir}"]
+            skip_next = False
+            for arg in raw_args:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if arg == "-c":
+                    continue
+                if arg == "-o":
+                    skip_next = True
+                    continue
+                if os.path.normpath(os.path.join(work_dir, arg)) == abs_path:
+                    continue
+                filtered.append(arg)
+            args = filtered
 
         tu = Index.create().parse(abs_path, args=args)
 
@@ -228,7 +239,7 @@ class CustomAST:
                 continue
 
             try:
-                converted = cls._convert(c)
+                converted = cls._convert(c, expand_macros)
                 if converted:
                     valid_stmts.append(converted)
             except Exception:
@@ -302,7 +313,6 @@ class CustomAST:
             if g in ("1", "true"):
                 return "true"
 
-            # Parse top-level logical operators at balanced paren depth 0
             for op in ["||", "&&"]:
                 d = 0
                 for i in range(len(g) - len(op) + 1):
@@ -348,11 +358,11 @@ class CustomAST:
                     ]
                 )
             if isinstance(n, Label):
-                return Label(n.name, b_node(n.body), n.line)
+                return Label(n.name, b_node(n.body))
             if isinstance(n, Return):
-                return Return(f"pbool({h(n.expr)})" if n.expr else None, n.line)
+                return Return(f"pbool({h(n.expr)})" if n.expr else None)
             if isinstance(n, Action):
-                return Action(f"pact({h(n.raw_code)})", "ABSTRACT_ACTION", n.line) if n.raw_code.strip().rstrip(';') else None
+                return Action(f"pact({h(n.raw_code)})", "ABSTRACT_ACTION") if n.raw_code.strip().rstrip(';') else None
             if isinstance(n, TryCatch):
                 return TryCatch(
                     b_node(n.try_body),

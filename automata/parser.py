@@ -10,8 +10,8 @@ from automata.CFGKAT import (
 )
 from transformation.custom_AST import (
     CustomAST, ASTNode, Seq, FunctionDef, Action, Goto, Label, 
-    Return, Break, Continue, If, While, Switch, SwitchCase, 
-    Throw, TryCatch, CatchClause
+    Return, Break, Continue, If, While, Switch, 
+    Throw, TryCatch
 )
 
 
