@@ -179,7 +179,7 @@ class CustomAST:
             return Switch(t(0), cases)
         if kind == CursorKind.GOTO_STMT: return Goto(children[0].spelling if children else "unknown")
         if kind == CursorKind.LABEL_STMT: return Label(c.spelling, conv(0))
-        if kind == CursorKind.RETURN_STMT: return Return(t(0) if children else None)
+        if kind == CursorKind.RETURN_STMT: return Return()
         if kind == CursorKind.BREAK_STMT: return Break()
         if kind == CursorKind.CONTINUE_STMT: return Continue()
         raw = cls._toks(c).strip()
@@ -271,11 +271,6 @@ class CustomAST:
             if isinstance(n, Switch):
                 body = "\n".join(f"{p}    {'case ' + c.value if c.value else 'default'}:\n{_emit(c.body, ind+2)}" for c in n.cases)
                 return f"{p}switch ({n.condition}) {{\n{body}\n{p}}}"
-            if isinstance(n, TryCatch):
-                out = f"{p}try {{\n{_emit(n.try_body, ind+1)}\n{p}}}"
-                for c in n.catches:
-                    out += f" catch ({c.exception_type} {c.var_name or ''}) {{\n{_emit(c.body, ind+1)}\n{p}}}"
-                return out
             return ""
         code = _emit(self.root) if self.root else ""
         if output_filepath:
@@ -329,13 +324,13 @@ class CustomAST:
                 inner = strip_parens(g[1:])
                 return f"!({blind_guard(inner)})"
 
-            return f"pbool({h(g)})"
+            return f"bool({h(g)})"
 
         def b_node(n):
             if not n:
                 return None
             if isinstance(n, FunctionDef):
-                return FunctionDef(n.name, "int", [], b_node(n.body))
+                return FunctionDef(n.name, "void", [], b_node(n.body))
             if isinstance(n, Seq):
                 return Seq([x for x in (b_node(s) for s in n.statements) if x])
             if isinstance(n, If):
@@ -348,7 +343,7 @@ class CustomAST:
                 return While(blind_guard(n.guard), b_node(n.body))
             if isinstance(n, Switch):
                 return Switch(
-                    h(n.condition),
+                    "",
                     [
                         SwitchCase(
                             blind_guard(f"{n.condition} == {c.value}") if c.value else None,
@@ -360,9 +355,9 @@ class CustomAST:
             if isinstance(n, Label):
                 return Label(n.name, b_node(n.body))
             if isinstance(n, Return):
-                return Return(f"pbool({h(n.expr)})" if n.expr else None)
+                return Return(f"bool({h(n.expr)})" if n.expr else None)
             if isinstance(n, Action):
-                return Action(f"pact({h(n.raw_code)})", "ABSTRACT_ACTION") if n.raw_code.strip().rstrip(';') else None
+                return Action(f"action({h(n.raw_code)})", "ABSTRACT_ACTION") if n.raw_code.strip().rstrip(';') else None
             if isinstance(n, TryCatch):
                 return TryCatch(
                     b_node(n.try_body),
@@ -372,6 +367,6 @@ class CustomAST:
                 return CatchClause(n.exception_type, n.var_name, b_node(n.body))
             return n
 
-        headers = [Action("bool pbool(int id)", "HEADER"), Action("void pact(int id)", "HEADER")]
+        headers = [Action("extern int bool(int)", "HEADER"), Action("extern void action(int)", "HEADER")]
         blinded = b_node(self.root)
         return CustomAST(Seq(headers + (blinded.statements if isinstance(blinded, Seq) else [blinded])))

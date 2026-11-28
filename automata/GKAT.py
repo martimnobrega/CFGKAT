@@ -43,7 +43,7 @@ class Accept(Variant):
 @dataclass(frozen=True)
 class To(Variant):
     state: int
-    pact: Any
+    act: Any
 
 class GKATAutomaton:
     def __init__(self, p_bools: Set[str], trans_map: Dict[int, List[Tuple[Any, Any]]], start: int = 2):
@@ -53,7 +53,7 @@ class GKATAutomaton:
 
     def pprint(self) -> str:
         lines = []
-        clean_bools = [f"pbool({b[1:] if b.startswith('b') else b})" for b in sorted(list(self.p_bools))]
+        clean_bools = [f"bool({b[1:] if b.startswith('b') else b})" for b in sorted(list(self.p_bools))]
         lines.append(f"p_bools: {','.join(clean_bools)}")
         
         clean_states = [f"s{s}" for s in self.trans_map.keys()]
@@ -69,9 +69,9 @@ class GKATAutomaton:
                 if isinstance(res, Accept):
                     res_str = "Returns"
                 elif isinstance(res, To):
-                    act_name = getattr(res.pact, 'name', str(res.pact))
+                    act_name = getattr(res.act, 'name', str(res.act))
                     clean_act = act_name[1:] if act_name.startswith('p') else act_name
-                    res_str = f"to s{res.state}, 0" if clean_act == "0" else f"to s{res.state}, pact({clean_act})"
+                    res_str = f"to s{res.state}, 0" if clean_act == "0" else f"to s{res.state}, action({clean_act})"
                 else:
                     continue
                 
@@ -88,12 +88,12 @@ class GKATAutomaton:
 
 #Bisimulation
 def convert_to_z3(guard, z3_vars: Dict[str, Any]) -> Any:
-    from automata.CFGKAT import OneNode, ZeroNode, PBoolNode, NotNode, AndNode, OrNode
+    from automata.CFGKAT import OneNode, ZeroNode, BoolNode, NotNode, AndNode, OrNode
 
     if is_expr(guard) or isinstance(guard, bool): return guard
     if isinstance(guard, OneNode): return True
     if isinstance(guard, ZeroNode): return False
-    if isinstance(guard, PBoolNode):
+    if isinstance(guard, BoolNode):
         if guard.bexp not in z3_vars:
             z3_vars[guard.bexp] = Bool(guard.bexp)
         return z3_vars[guard.bexp]
@@ -107,36 +107,32 @@ def check_res(s1: int, a1: GKATAutomaton, s2: int, a2: GKATAutomaton, z3_vars: D
     paths2 = a2.trans_map.get(s2, [])
     
     to_check: List[Tuple[int, int]] = []
-    solver = Solver()
     
     for g1, res1 in paths1:
-        z3_g1 = convert_to_z3(g1, z3_vars)
         for g2, res2 in paths2:
+            solver = Solver()
+            z3_g1 = convert_to_z3(g1, z3_vars)
             z3_g2 = convert_to_z3(g2, z3_vars)
-
-            solver.push()
-            solver.add(z3_g1, z3_g2)
-            is_sat = (solver.check() == sat)
-            solver.pop()
-
-            if is_sat:
+            solver.add(And(z3_g1, z3_g2))
+            
+            if solver.check() == sat:
                 if isinstance(res1, Accept) and isinstance(res2, Accept):
                     continue
                 elif isinstance(res1, To) and isinstance(res2, To):
-                    if res1.pact == res2.pact:
-                        pair = (res1.state, res2.state)
-                        if pair not in to_check:
-                            to_check.append(pair)
+                    if res1.act == res2.act:
+                        if (res1.state, res2.state) not in to_check:
+                            to_check.append((res1.state, res2.state))
                     else:
                         return None
                 else:
                     return None
 
+    solver = Solver()
     z3_paths1 = Or([convert_to_z3(g, z3_vars) for g, _ in paths1]) if paths1 else False
     z3_paths2 = Or([convert_to_z3(g, z3_vars) for g, _ in paths2]) if paths2 else False
     
-    mismatch_formula = Or(And(z3_paths1, Not(z3_paths2)), And(z3_paths2, Not(z3_paths1)))
-    if solver.check(mismatch_formula) == sat:
+    solver.add(Or(And(z3_paths1, Not(z3_paths2)), And(z3_paths2, Not(z3_paths1))))
+    if solver.check() == sat:
         return None
         
     return to_check

@@ -6,12 +6,12 @@ from automata.CFGKAT import (
     Action as CfgAction, Switch as CfgSwitch, Goto as CfgGoto, 
     Label as CfgLabel, Break as CfgBreak, Return as CfgReturn, 
     Throw as CfgThrow, Continue as CfgContinue, Skip,
-    BExp, PBoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode
+    BExp, BoolNode, ZeroNode, OneNode, OrNode, AndNode, NotNode
 )
 from transformation.custom_AST import (
     CustomAST, ASTNode, Seq, FunctionDef, Action, Goto, Label, 
-    Return, Break, Continue, If, While, Switch, 
-    Throw, TryCatch
+    Return, Break, Continue, If, While, Switch, SwitchCase, 
+    Throw, TryCatch, CatchClause
 )
 
 
@@ -63,14 +63,14 @@ class AstToCfgkatCompiler:
         if s.startswith("!"):
             return NotNode(eb=self.parse_condition(s[1:]))
 
-        # Extract leaf predicate identifier (e.g. 'pbool(65236688)' -> 'b65236688')
+        # Extract leaf predicate identifier (e.g. 'bool(65236688)' -> 'b65236688')
         digits = "".join(filter(str.isdigit, s))
         if digits:
             if digits == "1": return OneNode()
             if digits == "0": return ZeroNode()
-            return PBoolNode(bexp=f"b{digits}")
+            return BoolNode(bexp=f"b{digits}")
 
-        return PBoolNode(bexp=s)
+        return BoolNode(bexp=s)
 
     # -----------------------------------------------------------------------
     # 2. Sequence Helper
@@ -159,11 +159,11 @@ class AstToCfgkatCompiler:
         if isinstance(node, Continue):
             return CfgContinue()
 
-        # 7. Actions (pact(<hash>) -> Action("p<hash>"))
+        # 7. Actions (act(<hash>) -> Action("p<hash>"))
         if isinstance(node, Action):
             digits = "".join(filter(str.isdigit, node.raw_code))
             action_id = digits if digits else str(abs(hash(node.raw_code)) % 10**9)
-            return CfgAction(pact=f"p{action_id}")
+            return CfgAction(act=f"p{action_id}")
 
         return None
 

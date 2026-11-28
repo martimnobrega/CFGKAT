@@ -15,7 +15,7 @@ class Test(Exp):
 
 @dataclass(frozen=True)
 class Action(Exp): 
-    pact: Any
+    act: Any
 
 @dataclass(frozen=True)
 class Seq(Exp): 
@@ -62,7 +62,7 @@ class ZeroNode(BExp): pass
 class OneNode(BExp): pass
 
 @dataclass(frozen=True)
-class PBoolNode(BExp): 
+class BoolNode(BExp): 
     bexp: str
 
 @dataclass(frozen=True)
@@ -97,7 +97,7 @@ class Con(Variant): pass
 @dataclass(frozen=True)
 class To(Variant):
     state: int
-    pact: Any
+    act: Any
 
 @dataclass(frozen=True)
 class Jmp(Variant):
@@ -107,7 +107,7 @@ class Jmp(Variant):
 def pprint_res(res: Variant) -> str:
     if isinstance(res, Reject): return "Reject"
     if isinstance(res, Acc): return "Accept"
-    if isinstance(res, To): return f"to s{res.state}, pact({res.pact})"
+    if isinstance(res, To): return f"to s{res.state}, action({res.act})"
     if isinstance(res, Brk): return "Break"
     if isinstance(res, Ret): return "Returns"
     if isinstance(res, Jmp): return f"Jmp {res.label}"
@@ -188,7 +188,7 @@ class Automaton:
                 if isinstance(res, (Acc, Ret)):
                     state_clean_paths.append((guard, GKATAccept()))
                 elif isinstance(res, To):
-                    state_clean_paths.append((guard, GKATTo(state=res.state, pact=res.pact)))
+                    state_clean_paths.append((guard, GKATTo(state=res.state, act=res.act)))
                     if res.state not in explored_states and res.state not in todo_states:
                         todo_states.append(res.state)
             
@@ -237,7 +237,7 @@ class AutomatonPStart:
         
         def shift_res(res: Variant) -> Variant:
             if isinstance(res, To):
-                return To(state=res.state + max_left, pact=res.pact)
+                return To(state=res.state + max_left, act=res.act)
             return res
 
         def combined_trans(s: int) -> PStateType:
@@ -313,7 +313,7 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         s1 = state_gen.fresh()
         return AutomatonPStart(
             states={s1}, labels=set(), p_bools=p_bools,
-            p_start=lambda: [(OneNode(), To(state=s1, pact=exp.pact))],
+            p_start=lambda: [(OneNode(), To(state=s1, act=exp.act))],
             trans=lambda s: lambda: [(OneNode(), Acc())] if s == s1 else [],
             jumps=lambda l: lambda: []
         )
@@ -324,7 +324,7 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         comb = a1.shift_and_combine(a2)
 
         max_left = max(a1.states) if a1.states else 0
-        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, act=v.act) if isinstance(v, To) else v) for g, v in a2.p_start()]
 
         return AutomatonPStart(
             states=comb.states, labels=comb.labels, p_bools=p_bools,
@@ -339,7 +339,7 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         comb = a1.shift_and_combine(a2)
 
         max_left = max(a1.states) if a1.states else 0
-        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, act=v.act) if isinstance(v, To) else v) for g, v in a2.p_start()]
 
         def if_start() -> List[Tuple[BExp, Any]]:
             res = []
@@ -378,7 +378,7 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
         comb = a1.shift_and_combine(a2)
 
         max_left = max(a1.states) if a1.states else 0
-        shifted_right_start = lambda: [(g, To(state=v.state + max_left, pact=v.pact) if isinstance(v, To) else v) for g, v in a2.p_start()]
+        shifted_right_start = lambda: [(g, To(state=v.state + max_left, act=v.act) if isinstance(v, To) else v) for g, v in a2.p_start()]
 
         return AutomatonPStart(
             states=comb.states, labels=comb.labels, p_bools=p_bools,
@@ -400,13 +400,13 @@ def thomp_contr(exp: Any, state_gen: Any) -> AutomatonPStart:
             
             # 1. Shifted fallthrough entry to the next branch (UNGUARDED)
             sh_fallthrough = lambda ft=fallthrough_start, m=max_l: [
-                (g, To(v.state + m, v.pact) if isinstance(v, To) else v)
+                (g, To(v.state + m, v.act) if isinstance(v, To) else v)
                 for g, v in ft()
             ]
 
             # 2. Shifted guarded entry for when the guard fails (ELSE branch)
             sh_else = lambda a=res_a, m=max_l: [
-                (g, To(v.state + m, v.pact) if isinstance(v, To) else v)
+                (g, To(v.state + m, v.act) if isinstance(v, To) else v)
                 for g, v in a.p_start()
             ]
 
@@ -461,7 +461,7 @@ def p_bools_of(exp: Any) -> Set[str]:
     if exp is None: return set()
     def collect_bexp(bexp: Any) -> Set[str]:
         if bexp is None: return set()
-        if isinstance(bexp, PBoolNode): return {bexp.bexp}
+        if isinstance(bexp, BoolNode): return {bexp.bexp}
         if isinstance(bexp, NotNode): return collect_bexp(bexp.eb)
         if isinstance(bexp, (AndNode, OrNode)): return collect_bexp(bexp.eb1).union(collect_bexp(bexp.eb2))
         if isinstance(bexp, str): return {bexp}
@@ -521,8 +521,8 @@ def pprint(exp: Any, indent: int = 0) -> str:
         return f"{p}Test({pprint_bexp(exp.bexp)})"
 
     if isinstance(exp, Action):
-        pact_val = getattr(exp.pact, "name", str(exp.pact))
-        return f"{p}Action(pact='{pact_val}')"
+        act_val = getattr(exp.act, "name", str(exp.act))
+        return f"{p}Action(action='{act_val}')"
 
     if isinstance(exp, Goto):
         return f"{p}Goto(label='{exp.label}')"
@@ -569,8 +569,8 @@ def pprint_bexp(bexp: Any) -> str:
         return "OneNode()"
     if isinstance(bexp, ZeroNode) or bexp == "0" or bexp is False:
         return "ZeroNode()"
-    if isinstance(bexp, PBoolNode):
-        return f"PBoolNode(bexp='{bexp.bexp}')"
+    if isinstance(bexp, BoolNode):
+        return f"BoolNode(bexp='{bexp.bexp}')"
     if isinstance(bexp, NotNode):
         return f"NotNode({pprint_bexp(bexp.eb)})"
     if isinstance(bexp, AndNode):
